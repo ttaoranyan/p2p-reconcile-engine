@@ -1,5 +1,9 @@
 # AGENTS.md — Workspace Rules & Architecture Guardrails
 
+## 0. Git & Execution Safety (CRITICAL)
+- NEVER run `git commit` or `git push` automatically. Leave all changes unstaged/staged for human review.
+- Before writing code for any task, briefly state your plan and wait for confirmation if architectural choices are ambiguous.
+
 ## 1. Project Identity & Stack
 - **Project:** `p2p-reconcile-engine` — Hybrid Java/Python Procure-to-Pay (P2P) 3-way matching and dynamic safety stock engine.
 - **Directory Layout:**
