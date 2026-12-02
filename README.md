@@ -26,8 +26,9 @@ In physical supply chains, **Procurement**, **Warehouse Receiving**, and **Accou
 
 ```mermaid
 flowchart LR
-    UI[Streamlit Workbench UI] -->|REST| CORE[Core ERP Service\nJava 21 + Spring Boot 3]
+    UI[Streamlit Workbench UI] -->|REST| CORE[Core ERP Service<br/>Java 21 + Spring Boot 3]
     CORE <-->|JPA / BigDecimal| DB[(PostgreSQL)]
-    CORE <-->|REST / JSON| AI[AI & Market Sidecar\nPython + FastAPI]
+    CORE <-->|REST / JSON| AI[AI & Market Sidecar<br/>Python + FastAPI]
     AI -->|Structured Outputs| LLM[LLM Parser & Brief Generator]
     AI -->|PPI Indices| FRED[FRED Economic API]
+```
