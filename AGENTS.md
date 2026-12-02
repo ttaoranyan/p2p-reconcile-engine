@@ -24,3 +24,9 @@
 - **Run Python Sidecar Tests:** `cd ai-sidecar && pytest`
 - **Run FastAPI Locally:** `cd ai-sidecar && uvicorn main:app --reload --port 8001`
 - **Run Streamlit UI:** `cd workbench-ui && streamlit run app.py`
+
+## 4. Mock External APIs in Automated Tests
+   - NEVER make live network calls to LLM providers (OpenAI/Gemini) or the FRED API inside `JUnit 5` (`./mvnw test`) or `pytest` suites.
+   - In Java (`core-erp-service`), mock `SidecarClient` using `@MockBean` or `MockWebServer` when testing `ReconciliationService` and REST controllers.
+   - In Python (`ai-sidecar`), mock `httpx` calls to FRED and LLM client responses using `pytest-mock` / `unittest.mock` or `respx`.
+   - Live API calls are ONLY permitted during manual local runtime (`docker-compose up`) or when explicitly running the standalone Week 4 evaluation script (`python evals/run_eval.py`).
