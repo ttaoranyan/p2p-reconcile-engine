@@ -4,13 +4,14 @@
 > **Active Milestone:** Week 1 — Java Core & PostgreSQL
 
 ## Week 1: Java Core & PostgreSQL (`/core-erp-service`)
-- [ ] **[W1-1] Setup Docker Compose with PostgreSQL and Spring Boot 3 skeleton**
+- [x] **[W1-1] Setup Docker Compose with PostgreSQL and Spring Boot 3 skeleton**
   - Create monorepo folders (`/core-erp-service`, `/ai-sidecar`, `/workbench-ui`, `/data`).
   - Configure `docker-compose.yml` (`postgres:16-alpine`) and `.env.example`.
   - Initialize Spring Boot 3 (Java 21) with Web, JPA, PostgreSQL, Validation, Lombok, and `/api/health`.
-- [ ] **[W1-2] Create relational schema & seed 20 GC procurement PO/Material records**
+- [x] **[W1-2] Create relational schema & seed 20 GC procurement PO/Material records**
   - Create `schema.sql` for `vendors`, `materials`, `purchase_orders`, `goods_receipts`, `invoices`.
   - Seed 10 realistic vendors, 15 materials (with `base_uom` and `case_conversion_factor`), and 20 POs (including 4 demo failure-mode scenarios).
+  - Create JPA entities (`Vendor`, `Material`, `PurchaseOrder`, `GoodsReceipt`, `Invoice`) and Spring Data repositories mapped to the 5 tables.
 - [ ] **[W1-3] Build BigDecimal 3-Way Match & UoM normalization service + JUnit 5 tests**
   - Implement `UnitConversionService` (`CASE`/`BOX` -> `EA`) and `ReconciliationService` (`±2%` qty, `±1%` price tolerances).
   - Assign `AUTO_APPROVED`, `PARTIAL_HOLD`, or `EXCEPTION_FLAGGED`.
