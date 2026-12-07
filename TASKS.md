@@ -12,10 +12,11 @@
   - Create `schema.sql` for `vendors`, `materials`, `purchase_orders`, `goods_receipts`, `invoices`.
   - Seed 10 realistic vendors, 15 materials (with `base_uom` and `case_conversion_factor`), and 20 POs (including 4 demo failure-mode scenarios).
   - Create JPA entities (`Vendor`, `Material`, `PurchaseOrder`, `GoodsReceipt`, `Invoice`) and Spring Data repositories mapped to the 5 tables.
-- [ ] **[W1-3] Build BigDecimal 3-Way Match & UoM normalization service + JUnit 5 tests**
+- [x] **[W1-3] Build BigDecimal 3-Way Match & UoM normalization service + JUnit 5 tests**
   - Implement `UnitConversionService` (`CASE`/`BOX` -> `EA`) and `ReconciliationService` (`±2%` qty, `±1%` price tolerances).
   - Assign `AUTO_APPROVED`, `PARTIAL_HOLD`, or `EXCEPTION_FLAGGED`.
-  - Write 12+ JUnit 5 edge-case tests.
+  - Added `MatchStatus` enum and `ReconciliationResult` audit DTO with reason codes.
+  - Write 12+ JUnit 5 edge-case tests (29 tests total: 14 UoM + 14 reconciliation + 1 health).
 - [ ] **[W1-4] Implement dynamic Safety Stock & ROP recalculation on late Goods Receipts**
   - Build `POST /api/goods-receipts` updating rolling vendor lead-time mean ($\bar{L}$) and std dev ($\sigma_L$).
   - Recalculate $SS = 1.65 \times \sqrt{(\bar{L}\sigma_D^2 + \bar{D}^2\sigma_L^2)}$ and $ROP$, flagging `REORDER_ALERT` when needed.
