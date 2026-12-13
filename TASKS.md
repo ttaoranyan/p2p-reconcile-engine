@@ -17,9 +17,10 @@
   - Assign `AUTO_APPROVED`, `PARTIAL_HOLD`, or `EXCEPTION_FLAGGED`.
   - Added `MatchStatus` enum and `ReconciliationResult` audit DTO with reason codes.
   - Write 12+ JUnit 5 edge-case tests (29 tests total: 14 UoM + 14 reconciliation + 1 health).
-- [ ] **[W1-4] Implement dynamic Safety Stock & ROP recalculation on late Goods Receipts**
+- [x] **[W1-4] Implement dynamic Safety Stock & ROP recalculation on late Goods Receipts**
   - Build `POST /api/goods-receipts` updating rolling vendor lead-time mean ($\bar{L}$) and std dev ($\sigma_L$).
   - Recalculate $SS = 1.65 \times \sqrt{(\bar{L}\sigma_D^2 + \bar{D}^2\sigma_L^2)}$ and $ROP$, flagging `REORDER_ALERT` when needed.
+  - `BigDecimalMathService` (BigDecimal-only Newton sqrt), `SafetyStockService`, `GoodsReceiptService` (closed-loop recalc of all materials for a vendor), DTOs and controller. 15 new tests (44 total).
 
 ## Week 2: Python AI & Market Sidecar (`/ai-sidecar`)
 - [ ] **[W2-1] Scaffold Python FastAPI sidecar with Pydantic invoice extraction schema**

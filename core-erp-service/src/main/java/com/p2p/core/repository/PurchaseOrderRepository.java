@@ -1,13 +1,21 @@
 package com.p2p.core.repository;
 
+import com.p2p.core.entity.Material;
 import com.p2p.core.entity.PurchaseOrder;
+import com.p2p.core.entity.Vendor;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;
 import java.util.Optional;
 
 @Repository
 public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Long> {
 
     Optional<PurchaseOrder> findByPoNumber(String poNumber);
+
+    @Query("SELECT DISTINCT po.material FROM PurchaseOrder po WHERE po.vendor = :vendor")
+    List<Material> findDistinctMaterialsByVendor(@Param("vendor") Vendor vendor);
 }
