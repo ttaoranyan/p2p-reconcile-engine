@@ -22,6 +22,13 @@
   - Recalculate $SS = 1.65 \times \sqrt{(\bar{L}\sigma_D^2 + \bar{D}^2\sigma_L^2)}$ and $ROP$, flagging `REORDER_ALERT` when needed.
   - `BigDecimalMathService` (BigDecimal-only Newton sqrt), `SafetyStockService`, `GoodsReceiptService` (closed-loop recalc of all materials for a vendor), DTOs and controller. 15 new tests (44 total).
 
+## Code Review Fixes (applied before W2-2)
+- `@PrePersist` on all 5 JPA entities defaults `createdAt`; `Invoice.extractedJson` uses `@JdbcTypeCode(SqlTypes.JSON)`.
+- `ReconciliationService` accepts `List<GoodsReceipt>`, sums normalized EA received qty, flags billing beyond received, and holds partial receipts matching the invoice.
+- `GoodsReceiptService` normalizes and increments `currentStock` before reorder evaluation; lead-time std dev uses sample variance (N-1).
+- `ExtractedLineItem` normalizes UoM aliases and validates `quantity * unit_price ≈ line_total` (±0.01).
+- Verification: 58 JUnit tests + 23 pytest tests pass.
+
 ## Week 2: Python AI & Market Sidecar (`/ai-sidecar`)
 - [x] **[W2-1] Scaffold Python FastAPI sidecar with Pydantic invoice extraction schema**
   - Define `ParsedInvoice`, `ExtractedLineItem`, and `SurchargeItem` using `Decimal`.

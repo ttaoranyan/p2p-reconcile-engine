@@ -30,19 +30,22 @@ public class GoodsReceiptService {
     private final VendorRepository vendorRepository;
     private final SafetyStockService safetyStockService;
     private final BigDecimalMathService math;
+    private final UnitConversionService conversionService;
 
     public GoodsReceiptService(GoodsReceiptRepository grRepository,
                                PurchaseOrderRepository poRepository,
                                MaterialRepository materialRepository,
                                VendorRepository vendorRepository,
                                SafetyStockService safetyStockService,
-                               BigDecimalMathService math) {
+                               BigDecimalMathService math,
+                               UnitConversionService conversionService) {
         this.grRepository = grRepository;
         this.poRepository = poRepository;
         this.materialRepository = materialRepository;
         this.vendorRepository = vendorRepository;
         this.safetyStockService = safetyStockService;
         this.math = math;
+        this.conversionService = conversionService;
     }
 
     @Transactional
@@ -55,6 +58,7 @@ public class GoodsReceiptService {
         GoodsReceipt saved = grRepository.save(receipt);
         Vendor vendor = po.getVendor();
 
+        incrementMaterialStock(po, receipt);
         updateVendorLeadTimeStats(vendor);
         Vendor savedVendor = vendorRepository.save(vendor);
 
@@ -68,6 +72,21 @@ public class GoodsReceiptService {
                 .leadTimeStdDevDays(savedVendor.getLeadTimeStdDevDays())
                 .materialUpdates(updates)
                 .build();
+    }
+
+    private void incrementMaterialStock(PurchaseOrder po, GoodsReceipt receipt) {
+        Material material = po.getMaterial();
+        if (material == null || receipt.getReceivedQty() == null) {
+            return;
+        }
+        BigDecimal factor = material.getCaseConversionFactor();
+        BigDecimal receivedBase = conversionService.toBaseUnits(
+                receipt.getReceivedQty(), receipt.getReceivedUom(), factor);
+        BigDecimal current = material.getCurrentStock() == null
+                ? BigDecimal.ZERO.setScale(SCALE)
+                : material.getCurrentStock();
+        material.setCurrentStock(current.add(receivedBase).setScale(SCALE, RoundingMode.HALF_UP));
+        materialRepository.save(material);
     }
 
     private void updateVendorLeadTimeStats(Vendor vendor) {
@@ -84,10 +103,13 @@ public class GoodsReceiptService {
         BigDecimal sum = observations.stream().reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal mean = sum.divide(n, SCALE, RoundingMode.HALF_UP);
 
+        BigDecimal divisor = observations.size() >= 2
+                ? BigDecimal.valueOf(observations.size() - 1L)
+                : BigDecimal.ONE;
         BigDecimal variance = observations.stream()
                 .map(x -> x.subtract(mean).pow(2))
                 .reduce(BigDecimal.ZERO, BigDecimal::add)
-                .divide(n, SCALE, RoundingMode.HALF_UP);
+                .divide(divisor, SCALE, RoundingMode.HALF_UP);
         BigDecimal stdDev = math.sqrt(variance).setScale(SCALE, RoundingMode.HALF_UP);
 
         vendor.setLeadTimeMeanDays(mean);

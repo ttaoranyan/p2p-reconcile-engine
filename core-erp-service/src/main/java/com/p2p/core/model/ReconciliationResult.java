@@ -19,11 +19,11 @@ import java.util.List;
 public class ReconciliationResult {
 
     private final PurchaseOrder purchaseOrder;
-    private final GoodsReceipt goodsReceipt;
+    private final java.util.List<GoodsReceipt> goodsReceipts;
     private final Invoice invoice;
 
     private final BigDecimal poQtyBase;
-    private final BigDecimal grQtyBase;
+    private final BigDecimal totalGrQtyBase;
     private final BigDecimal invoiceQtyBase;
 
     private final BigDecimal poUnitPriceBase;

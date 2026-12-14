@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -25,7 +26,7 @@ class ReconciliationServiceTest {
         service = new ReconciliationService(new UnitConversionService());
     }
 
-    private Material material(String uom, String factor) {
+    private Material material(String factor) {
         return Material.builder()
                 .sku("TEST-SKU")
                 .baseUom("EA")
@@ -52,11 +53,10 @@ class ReconciliationServiceTest {
                 .build();
     }
 
-    private Invoice invoice(PurchaseOrder po, GoodsReceipt gr, String qty, String uom,
+    private Invoice invoice(PurchaseOrder po, String qty, String uom,
                             String price, String surcharge) {
         return Invoice.builder()
                 .purchaseOrder(po)
-                .goodsReceipt(gr)
                 .invoiceNumber("INV-TEST")
                 .invoicedQty(new BigDecimal(qty))
                 .invoicedUom(uom)
@@ -68,26 +68,27 @@ class ReconciliationServiceTest {
     @Test
     @DisplayName("Clean EA match → AUTO_APPROVED")
     void cleanEaMatchApproved() {
-        Material m = material("EA", "1");
+        Material m = material("1");
         PurchaseOrder po = po(m, "100", "EA", "10.00");
         GoodsReceipt gr = gr(po, "100", "EA");
-        Invoice inv = invoice(po, gr, "100", "EA", "10.00", "0");
+        Invoice inv = invoice(po, "100", "EA", "10.00", "0");
 
-        ReconciliationResult r = service.reconcile(po, gr, inv);
+        ReconciliationResult r = service.reconcile(po, List.of(gr), inv);
 
         assertEquals(MatchStatus.AUTO_APPROVED, r.getStatus());
         assertTrue(r.getReasons().contains("ALL_CHECKS_PASSED"));
+        assertEquals(new BigDecimal("100.0000"), r.getTotalGrQtyBase());
     }
 
     @Test
     @DisplayName("CASE/EA mismatch normalized correctly → AUTO_APPROVED")
     void caseEaMismatchNormalized() {
-        Material m = material("EA", "10");
-        PurchaseOrder po = po(m, "100", "EA", "10.00");       // 100 EA at $10/EA
+        Material m = material("10");
+        PurchaseOrder po = po(m, "100", "EA", "10.00");
         GoodsReceipt gr = gr(po, "100", "EA");
-        Invoice inv = invoice(po, gr, "10", "CASE", "100.00", "0"); // 10 CASE = 100 EA, $100/CASE = $10/EA
+        Invoice inv = invoice(po, "10", "CASE", "100.00", "0");
 
-        ReconciliationResult r = service.reconcile(po, gr, inv);
+        ReconciliationResult r = service.reconcile(po, List.of(gr), inv);
 
         assertEquals(MatchStatus.AUTO_APPROVED, r.getStatus());
         assertEquals(new BigDecimal("100.0000"), r.getInvoiceQtyBase());
@@ -95,27 +96,99 @@ class ReconciliationServiceTest {
     }
 
     @Test
-    @DisplayName("Qty variance exactly 2% → AUTO_APPROVED (boundary)")
-    void qtyExactly2PercentApproved() {
-        Material m = material("EA", "1");
+    @DisplayName("Multiple partial GRs sum to PO qty → AUTO_APPROVED")
+    void multiplePartialReceiptsSum() {
+        Material m = material("1");
         PurchaseOrder po = po(m, "100", "EA", "10.00");
-        GoodsReceipt gr = gr(po, "100", "EA");
-        Invoice inv = invoice(po, gr, "102", "EA", "10.00", "0");
+        GoodsReceipt gr1 = gr(po, "40", "EA");
+        GoodsReceipt gr2 = gr(po, "60", "EA");
+        Invoice inv = invoice(po, "100", "EA", "10.00", "0");
 
-        ReconciliationResult r = service.reconcile(po, gr, inv);
+        ReconciliationResult r = service.reconcile(po, List.of(gr1, gr2), inv);
+
+        assertEquals(MatchStatus.AUTO_APPROVED, r.getStatus());
+        assertEquals(new BigDecimal("100.0000"), r.getTotalGrQtyBase());
+        assertEquals(2, r.getGoodsReceipts().size());
+    }
+
+    @Test
+    @DisplayName("Mixed UoM partial GRs normalize and sum → AUTO_APPROVED")
+    void mixedUomReceiptsSum() {
+        Material m = material("10");
+        PurchaseOrder po = po(m, "50", "EA", "10.00");
+        GoodsReceipt gr1 = gr(po, "2", "CASE");   // 20 EA
+        GoodsReceipt gr2 = gr(po, "30", "EA");
+        Invoice inv = invoice(po, "50", "EA", "10.00", "0");
+
+        ReconciliationResult r = service.reconcile(po, List.of(gr1, gr2), inv);
+
+        assertEquals(MatchStatus.AUTO_APPROVED, r.getStatus());
+        assertEquals(new BigDecimal("50.0000"), r.getTotalGrQtyBase());
+    }
+
+    @Test
+    @DisplayName("Billing more than received → EXCEPTION_FLAGGED (BILLED_QTY_EXCEEDS_RECEIVED)")
+    void billingUnreceivedGoodsFlagged() {
+        Material m = material("1");
+        PurchaseOrder po = po(m, "100", "EA", "10.00");
+        GoodsReceipt gr = gr(po, "80", "EA");
+        Invoice inv = invoice(po, "100", "EA", "10.00", "0");
+
+        ReconciliationResult r = service.reconcile(po, List.of(gr), inv);
+
+        assertEquals(MatchStatus.EXCEPTION_FLAGGED, r.getStatus());
+        assertTrue(r.getReasons().contains("BILLED_QTY_EXCEEDS_RECEIVED"));
+    }
+
+    @Test
+    @DisplayName("Partial receipt with matching billed qty → PARTIAL_HOLD")
+    void partialReceiptMatchesInvoice() {
+        Material m = material("1");
+        PurchaseOrder po = po(m, "100", "EA", "10.00");
+        GoodsReceipt gr = gr(po, "80", "EA");
+        Invoice inv = invoice(po, "80", "EA", "10.00", "0");
+
+        ReconciliationResult r = service.reconcile(po, List.of(gr), inv);
+
+        assertEquals(MatchStatus.PARTIAL_HOLD, r.getStatus());
+        assertTrue(r.getReasons().contains("PARTIAL_RECEIPT_MATCHES_INVOICE"));
+    }
+
+    @Test
+    @DisplayName("Partial receipt billed within ±2% → PARTIAL_HOLD")
+    void partialReceiptWithinToleranceHold() {
+        Material m = material("1");
+        PurchaseOrder po = po(m, "100", "EA", "10.00");
+        GoodsReceipt gr = gr(po, "80", "EA");
+        Invoice inv = invoice(po, "81.5", "EA", "10.00", "0"); // 1.875% over received
+
+        ReconciliationResult r = service.reconcile(po, List.of(gr), inv);
+
+        assertEquals(MatchStatus.PARTIAL_HOLD, r.getStatus());
+    }
+
+    @Test
+    @DisplayName("Qty variance exactly 2% and fully received → AUTO_APPROVED (boundary)")
+    void qtyExactly2PercentApproved() {
+        Material m = material("1");
+        PurchaseOrder po = po(m, "100", "EA", "10.00");
+        GoodsReceipt gr = gr(po, "102", "EA");
+        Invoice inv = invoice(po, "102", "EA", "10.00", "0");
+
+        ReconciliationResult r = service.reconcile(po, List.of(gr), inv);
 
         assertEquals(MatchStatus.AUTO_APPROVED, r.getStatus());
     }
 
     @Test
-    @DisplayName("Qty variance just over 2% → PARTIAL_HOLD")
+    @DisplayName("Qty variance just over 2% with full receipt → PARTIAL_HOLD")
     void qtyOver2PercentHold() {
-        Material m = material("EA", "1");
+        Material m = material("1");
         PurchaseOrder po = po(m, "100", "EA", "10.00");
-        GoodsReceipt gr = gr(po, "100", "EA");
-        Invoice inv = invoice(po, gr, "103", "EA", "10.00", "0");
+        GoodsReceipt gr = gr(po, "103", "EA");
+        Invoice inv = invoice(po, "103", "EA", "10.00", "0");
 
-        ReconciliationResult r = service.reconcile(po, gr, inv);
+        ReconciliationResult r = service.reconcile(po, List.of(gr), inv);
 
         assertEquals(MatchStatus.PARTIAL_HOLD, r.getStatus());
         assertTrue(r.getReasons().contains("QTY_VARIANCE_EXCEEDS_2PCT"));
@@ -124,12 +197,12 @@ class ReconciliationServiceTest {
     @Test
     @DisplayName("Price variance exactly 1% → AUTO_APPROVED (boundary)")
     void priceExactly1PercentApproved() {
-        Material m = material("EA", "1");
+        Material m = material("1");
         PurchaseOrder po = po(m, "100", "EA", "10.00");
         GoodsReceipt gr = gr(po, "100", "EA");
-        Invoice inv = invoice(po, gr, "100", "EA", "10.10", "0");
+        Invoice inv = invoice(po, "100", "EA", "10.10", "0");
 
-        ReconciliationResult r = service.reconcile(po, gr, inv);
+        ReconciliationResult r = service.reconcile(po, List.of(gr), inv);
 
         assertEquals(MatchStatus.AUTO_APPROVED, r.getStatus());
     }
@@ -137,26 +210,26 @@ class ReconciliationServiceTest {
     @Test
     @DisplayName("Price variance just over 1% → PARTIAL_HOLD")
     void priceOver1PercentHold() {
-        Material m = material("EA", "1");
+        Material m = material("1");
         PurchaseOrder po = po(m, "100", "EA", "10.00");
         GoodsReceipt gr = gr(po, "100", "EA");
-        Invoice inv = invoice(po, gr, "100", "EA", "10.15", "0");
+        Invoice inv = invoice(po, "100", "EA", "10.15", "0");
 
-        ReconciliationResult r = service.reconcile(po, gr, inv);
+        ReconciliationResult r = service.reconcile(po, List.of(gr), inv);
 
         assertEquals(MatchStatus.PARTIAL_HOLD, r.getStatus());
         assertTrue(r.getReasons().contains("PRICE_VARIANCE_EXCEEDS_1PCT"));
     }
 
     @Test
-    @DisplayName("Qty variance over 5% → EXCEPTION_FLAGGED")
+    @DisplayName("Qty variance over 5% (fully received) → EXCEPTION_FLAGGED")
     void qtyOver5PercentFlagged() {
-        Material m = material("EA", "1");
+        Material m = material("1");
         PurchaseOrder po = po(m, "100", "EA", "10.00");
-        GoodsReceipt gr = gr(po, "100", "EA");
-        Invoice inv = invoice(po, gr, "106", "EA", "10.00", "0");
+        GoodsReceipt gr = gr(po, "106", "EA");
+        Invoice inv = invoice(po, "106", "EA", "10.00", "0");
 
-        ReconciliationResult r = service.reconcile(po, gr, inv);
+        ReconciliationResult r = service.reconcile(po, List.of(gr), inv);
 
         assertEquals(MatchStatus.EXCEPTION_FLAGGED, r.getStatus());
         assertTrue(r.getReasons().contains("QTY_VARIANCE_EXCEEDS_5PCT"));
@@ -165,12 +238,12 @@ class ReconciliationServiceTest {
     @Test
     @DisplayName("Price variance over 3% → EXCEPTION_FLAGGED")
     void priceOver3PercentFlagged() {
-        Material m = material("EA", "1");
+        Material m = material("1");
         PurchaseOrder po = po(m, "100", "EA", "10.00");
         GoodsReceipt gr = gr(po, "100", "EA");
-        Invoice inv = invoice(po, gr, "100", "EA", "10.40", "0");
+        Invoice inv = invoice(po, "100", "EA", "10.40", "0");
 
-        ReconciliationResult r = service.reconcile(po, gr, inv);
+        ReconciliationResult r = service.reconcile(po, List.of(gr), inv);
 
         assertEquals(MatchStatus.EXCEPTION_FLAGGED, r.getStatus());
         assertTrue(r.getReasons().contains("PRICE_VARIANCE_EXCEEDS_3PCT"));
@@ -179,40 +252,40 @@ class ReconciliationServiceTest {
     @Test
     @DisplayName("Surcharge present → EXCEPTION_FLAGGED even with clean match")
     void surchargeFlagged() {
-        Material m = material("EA", "1");
+        Material m = material("1");
         PurchaseOrder po = po(m, "100", "EA", "10.00");
         GoodsReceipt gr = gr(po, "100", "EA");
-        Invoice inv = invoice(po, gr, "100", "EA", "10.00", "850.00");
+        Invoice inv = invoice(po, "100", "EA", "10.00", "850.00");
 
-        ReconciliationResult r = service.reconcile(po, gr, inv);
+        ReconciliationResult r = service.reconcile(po, List.of(gr), inv);
 
         assertEquals(MatchStatus.EXCEPTION_FLAGGED, r.getStatus());
         assertTrue(r.getReasons().contains("UNEXPECTED_SURCHARGE"));
     }
 
     @Test
-    @DisplayName("Missing goods receipt → EXCEPTION_FLAGGED")
+    @DisplayName("No goods receipts → EXCEPTION_FLAGGED")
     void missingGrFlagged() {
-        Material m = material("EA", "1");
+        Material m = material("1");
         PurchaseOrder po = po(m, "100", "EA", "10.00");
-        Invoice inv = invoice(po, null, "100", "EA", "10.00", "0");
+        Invoice inv = invoice(po, "100", "EA", "10.00", "0");
 
-        ReconciliationResult r = service.reconcile(po, null, inv);
+        ReconciliationResult r = service.reconcile(po, List.of(), inv);
 
         assertEquals(MatchStatus.EXCEPTION_FLAGGED, r.getStatus());
         assertTrue(r.getReasons().contains("MISSING_GOODS_RECEIPT"));
-        assertEquals(BigDecimal.ZERO.setScale(4), r.getGrQtyBase());
+        assertEquals(BigDecimal.ZERO.setScale(4), r.getTotalGrQtyBase());
     }
 
     @Test
     @DisplayName("Demo scenario: qty inflation 15% → EXCEPTION_FLAGGED")
     void demoQtyInflation() {
-        Material m = material("EA", "10");
+        Material m = material("10");
         PurchaseOrder po = po(m, "100", "EA", "1.85");
         GoodsReceipt gr = gr(po, "100", "EA");
-        Invoice inv = invoice(po, gr, "115", "EA", "1.85", "0");
+        Invoice inv = invoice(po, "115", "EA", "1.85", "0");
 
-        ReconciliationResult r = service.reconcile(po, gr, inv);
+        ReconciliationResult r = service.reconcile(po, List.of(gr), inv);
 
         assertEquals(MatchStatus.EXCEPTION_FLAGGED, r.getStatus());
         assertEquals(new BigDecimal("0.1500"), r.getQtyVariancePercent());
@@ -221,26 +294,26 @@ class ReconciliationServiceTest {
     @Test
     @DisplayName("Demo scenario: price inflation 6% → EXCEPTION_FLAGGED")
     void demoPriceInflation() {
-        Material m = material("EA", "1");
+        Material m = material("1");
         PurchaseOrder po = po(m, "500", "EA", "0.42");
         GoodsReceipt gr = gr(po, "500", "EA");
-        Invoice inv = invoice(po, gr, "500", "EA", "0.4452", "0");
+        Invoice inv = invoice(po, "500", "EA", "0.4452", "0");
 
-        ReconciliationResult r = service.reconcile(po, gr, inv);
+        ReconciliationResult r = service.reconcile(po, List.of(gr), inv);
 
         assertEquals(MatchStatus.EXCEPTION_FLAGGED, r.getStatus());
         assertEquals(new BigDecimal("0.0600"), r.getPriceVariancePercent());
     }
 
     @Test
-    @DisplayName("Demo scenario: CASE/EA UoM trap → EXCEPTION_FLAGGED (20% over after normalization)")
+    @DisplayName("Demo scenario: CASE/EA UoM trap → EXCEPTION_FLAGGED (20% over received)")
     void demoUomTrap() {
-        Material m = material("EA", "10");
-        PurchaseOrder po = po(m, "100", "EA", "5.00");      // 100 EA expected
+        Material m = material("10");
+        PurchaseOrder po = po(m, "100", "EA", "5.00");
         GoodsReceipt gr = gr(po, "100", "EA");
-        Invoice inv = invoice(po, gr, "12", "CASE", "50.00", "0"); // 12 CASE = 120 EA → 20% over
+        Invoice inv = invoice(po, "12", "CASE", "50.00", "0"); // 12 CASE = 120 EA
 
-        ReconciliationResult r = service.reconcile(po, gr, inv);
+        ReconciliationResult r = service.reconcile(po, List.of(gr), inv);
 
         assertEquals(MatchStatus.EXCEPTION_FLAGGED, r.getStatus());
         assertEquals(new BigDecimal("120.0000"), r.getInvoiceQtyBase());
@@ -250,12 +323,12 @@ class ReconciliationServiceTest {
     @Test
     @DisplayName("Demo scenario: fuel surcharge → EXCEPTION_FLAGGED")
     void demoFuelSurcharge() {
-        Material m = material("EA", "1");
+        Material m = material("1");
         PurchaseOrder po = po(m, "200", "EA", "3.20");
         GoodsReceipt gr = gr(po, "200", "EA");
-        Invoice inv = invoice(po, gr, "200", "EA", "3.20", "850.00");
+        Invoice inv = invoice(po, "200", "EA", "3.20", "850.00");
 
-        ReconciliationResult r = service.reconcile(po, gr, inv);
+        ReconciliationResult r = service.reconcile(po, List.of(gr), inv);
 
         assertEquals(MatchStatus.EXCEPTION_FLAGGED, r.getStatus());
         assertTrue(r.getReasons().contains("UNEXPECTED_SURCHARGE"));

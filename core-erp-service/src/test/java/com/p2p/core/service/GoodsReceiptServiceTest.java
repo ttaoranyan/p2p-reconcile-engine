@@ -5,6 +5,7 @@ import com.p2p.core.entity.Material;
 import com.p2p.core.entity.PurchaseOrder;
 import com.p2p.core.entity.Vendor;
 import com.p2p.core.model.GoodsReceiptResponse;
+import com.p2p.core.model.SafetyStockResult;
 import com.p2p.core.repository.GoodsReceiptRepository;
 import com.p2p.core.repository.MaterialRepository;
 import com.p2p.core.repository.PurchaseOrderRepository;
@@ -12,7 +13,6 @@ import com.p2p.core.repository.VendorRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -23,7 +23,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class GoodsReceiptServiceTest {
@@ -33,9 +32,11 @@ class GoodsReceiptServiceTest {
     private MaterialRepository materialRepository;
     private VendorRepository vendorRepository;
     private GoodsReceiptService service;
+    private SafetyStockService safetyStockService;
 
     private Vendor vendor;
     private Material material;
+    private PurchaseOrder po;
 
     @BeforeEach
     void setUp() {
@@ -45,8 +46,10 @@ class GoodsReceiptServiceTest {
         vendorRepository = mock(VendorRepository.class);
 
         BigDecimalMathService math = new BigDecimalMathService();
+        UnitConversionService conversion = new UnitConversionService();
+        safetyStockService = new SafetyStockService(math);
         service = new GoodsReceiptService(grRepository, poRepository, materialRepository,
-                vendorRepository, new SafetyStockService(math), math);
+                vendorRepository, safetyStockService, math, conversion);
 
         vendor = Vendor.builder()
                 .id(1L)
@@ -58,10 +61,18 @@ class GoodsReceiptServiceTest {
         material = Material.builder()
                 .id(1L)
                 .sku("TEST-SKU")
+                .caseConversionFactor(BigDecimal.ONE)
                 .avgDailyDemand(new BigDecimal("10.0000"))
                 .demandStdDev(new BigDecimal("2.0000"))
                 .currentStock(new BigDecimal("100.0000"))
                 .reorderAlert(false)
+                .build();
+
+        po = PurchaseOrder.builder()
+                .id(1L)
+                .poNumber("PO-1")
+                .vendor(vendor)
+                .material(material)
                 .build();
 
         when(grRepository.save(any())).thenAnswer(inv -> {
@@ -78,80 +89,79 @@ class GoodsReceiptServiceTest {
         when(materialRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
     }
 
-    private GoodsReceipt receipt(BigDecimal actualLeadTime) {
-        PurchaseOrder po = PurchaseOrder.builder()
-                .id(1L)
-                .poNumber("PO-1")
-                .vendor(vendor)
-                .material(material)
-                .build();
+    private GoodsReceipt receipt(String qty, String uom, BigDecimal actualLeadTime) {
         return GoodsReceipt.builder()
                 .purchaseOrder(po)
-                .receivedQty(new BigDecimal("10"))
-                .receivedUom("EA")
+                .receivedQty(new BigDecimal(qty))
+                .receivedUom(uom)
                 .actualLeadTimeDays(actualLeadTime)
                 .build();
     }
 
-    @Test
-    @DisplayName("Rolling stats: two GRs with lead times 10 and 14 → mean 12, pop std dev 2")
-    void rollingMeanAndStdDev() {
-        GoodsReceipt gr = receipt(new BigDecimal("14"));
-        when(grRepository.findByVendor(vendor)).thenReturn(List.of(
-                grWithLeadTime(10), grWithLeadTime(14)));
+    private void stubVendorHistory(GoodsReceipt... receipts) {
+        when(grRepository.findByVendor(vendor)).thenReturn(List.of(receipts));
         when(poRepository.findDistinctMaterialsByVendor(vendor)).thenReturn(List.of(material));
+    }
 
-        GoodsReceiptResponse response = service.logReceipt(gr);
+    @Test
+    @DisplayName("Rolling stats with sample variance: lead times 10 and 14 → mean 12, std dev 2.8284")
+    void rollingMeanAndStdDev() {
+        stubVendorHistory(grWithLeadTime(10), grWithLeadTime(14));
+
+        GoodsReceiptResponse response = service.logReceipt(receipt("10", "EA", new BigDecimal("14")));
 
         assertEquals(0, new BigDecimal("12.0000").compareTo(response.getLeadTimeMeanDays()));
-        assertEquals(0, new BigDecimal("2.0000").compareTo(response.getLeadTimeStdDevDays()));
+        assertEquals(0, new BigDecimal("2.8284").compareTo(response.getLeadTimeStdDevDays()));
         assertEquals(99L, response.getGoodsReceiptId());
     }
 
     @Test
-    @DisplayName("Material SS/ROP recalculated using new vendor lead-time stats")
+    @DisplayName("Received qty normalized to EA and current stock incremented")
+    void receivedQtyNormalizedAndStockIncremented() {
+        stubVendorHistory(grWithLeadTime(10), grWithLeadTime(14));
+        material.setCaseConversionFactor(new BigDecimal("10"));
+
+        service.logReceipt(receipt("3", "CASE", new BigDecimal("14"))); // 3 CASE = 30 EA
+
+        assertEquals(new BigDecimal("130.0000"), material.getCurrentStock());
+    }
+
+    @Test
+    @DisplayName("Material SS/ROP recalculated using new sample-variance lead-time stats")
     void materialPolicyRecalculated() {
-        GoodsReceipt gr = receipt(new BigDecimal("14"));
-        when(grRepository.findByVendor(vendor)).thenReturn(List.of(
-                grWithLeadTime(10), grWithLeadTime(14)));
-        when(poRepository.findDistinctMaterialsByVendor(vendor)).thenReturn(List.of(material));
+        stubVendorHistory(grWithLeadTime(10), grWithLeadTime(14));
 
-        GoodsReceiptResponse response = service.logReceipt(gr);
+        GoodsReceiptResponse response = service.logReceipt(receipt("10", "EA", new BigDecimal("14")));
 
-        // Lbar=12, sigmaL=2, Dbar=10, sigmaD=2
-        // demandTerm=12*4=48; leadTimeTerm=100*4=400; sqrt(448)=21.1660; SS=1.65*21.1660=34.9239
-        // ROP=10*12+34.9239=154.9239
+        SafetyStockResult expected = safetyStockService.calculate(
+                response.getLeadTimeMeanDays(), response.getLeadTimeStdDevDays(),
+                material.getAvgDailyDemand(), material.getDemandStdDev());
+
         GoodsReceiptResponse.MaterialPolicyUpdate update = response.getMaterialUpdates().get(0);
-        assertEquals(new BigDecimal("34.9239"), update.getSafetyStock());
-        assertEquals(new BigDecimal("154.9239"), update.getReorderPoint());
+        assertEquals(expected.getSafetyStock(), update.getSafetyStock());
+        assertEquals(expected.getReorderPoint(), update.getReorderPoint());
         assertEquals(material.getSafetyStock(), update.getSafetyStock());
     }
 
     @Test
-    @DisplayName("REORDER_ALERT set when current stock drops to/below new ROP")
+    @DisplayName("REORDER_ALERT set when incremented stock is at/below new ROP")
     void reorderAlertTriggered() {
-        material.setCurrentStock(new BigDecimal("150.0000")); // < ROP 154.9239
-        GoodsReceipt gr = receipt(new BigDecimal("14"));
-        when(grRepository.findByVendor(vendor)).thenReturn(List.of(
-                grWithLeadTime(10), grWithLeadTime(14)));
-        when(poRepository.findDistinctMaterialsByVendor(vendor)).thenReturn(List.of(material));
+        stubVendorHistory(grWithLeadTime(10), grWithLeadTime(14));
+        material.setCurrentStock(new BigDecimal("150.0000")); // +10 received -> 160 < ROP ~168
 
-        GoodsReceiptResponse response = service.logReceipt(gr);
+        GoodsReceiptResponse response = service.logReceipt(receipt("10", "EA", new BigDecimal("14")));
 
         assertTrue(response.getMaterialUpdates().get(0).isReorderAlert());
         assertTrue(material.getReorderAlert());
     }
 
     @Test
-    @DisplayName("REORDER_ALERT not set when current stock above ROP")
+    @DisplayName("REORDER_ALERT not set when incremented stock above ROP")
     void noReorderAlert() {
-        material.setCurrentStock(new BigDecimal("200.0000")); // > ROP 154.9239
-        GoodsReceipt gr = receipt(new BigDecimal("14"));
-        when(grRepository.findByVendor(vendor)).thenReturn(List.of(
-                grWithLeadTime(10), grWithLeadTime(14)));
-        when(poRepository.findDistinctMaterialsByVendor(vendor)).thenReturn(List.of(material));
+        stubVendorHistory(grWithLeadTime(10), grWithLeadTime(14));
+        material.setCurrentStock(new BigDecimal("200.0000")); // +10 -> 210 > ROP ~168
 
-        GoodsReceiptResponse response = service.logReceipt(gr);
+        GoodsReceiptResponse response = service.logReceipt(receipt("10", "EA", new BigDecimal("14")));
 
         assertFalse(response.getMaterialUpdates().get(0).isReorderAlert());
     }
@@ -159,18 +169,28 @@ class GoodsReceiptServiceTest {
     @Test
     @DisplayName("Late delivery increases lead-time variance and raises safety stock")
     void lateDeliveryRaisesSafetyStock() {
-        GoodsReceipt gr = receipt(new BigDecimal("30")); // extreme late delivery
+        GoodsReceipt late = receipt("10", "EA", new BigDecimal("30"));
         when(grRepository.findByVendor(vendor)).thenReturn(List.of(
-                grWithLeadTime(10), grWithLeadTime(14), gr));
+                grWithLeadTime(10), grWithLeadTime(14), late));
         when(poRepository.findDistinctMaterialsByVendor(vendor)).thenReturn(List.of(material));
 
-        GoodsReceiptResponse response = service.logReceipt(gr);
+        GoodsReceiptResponse response = service.logReceipt(late);
 
         assertTrue(response.getLeadTimeStdDevDays().compareTo(new BigDecimal("2.0000")) > 0,
                 "Late delivery should increase lead-time std dev");
         assertTrue(response.getMaterialUpdates().get(0).getSafetyStock()
                 .compareTo(new BigDecimal("34.9239")) > 0,
                 "Higher lead-time variance should raise safety stock");
+    }
+
+    @Test
+    @DisplayName("Single observation yields zero sample std dev")
+    void singleObservationZeroStdDev() {
+        stubVendorHistory(grWithLeadTime(10));
+
+        GoodsReceiptResponse response = service.logReceipt(receipt("10", "EA", new BigDecimal("10")));
+
+        assertEquals(0, BigDecimal.ZERO.compareTo(response.getLeadTimeStdDevDays()));
     }
 
     @Test

@@ -74,3 +74,36 @@ def test_optional_fields_default():
     assert invoice.surcharges == []
     assert invoice.extracted_at is None
     assert invoice.line_items[0].sku is None
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("pcs", "EA"), ("PC", "EA"), ("each", "EA"), ("ea", "EA"),
+    ("cases", "CASE"), ("case", "CASE"), ("boxes", "BOX"), ("box", "BOX"),
+    ("PALLET", "PALLET"),
+])
+def test_uom_normalization(raw, expected):
+    item = ExtractedLineItem(description="X", quantity="1", uom=raw, unit_price="1")
+    assert item.uom == expected
+
+
+def test_line_total_match_accepted():
+    item = ExtractedLineItem(
+        description="X", quantity="3", uom="EA", unit_price="1.85", line_total="5.55")
+    assert item.line_total == Decimal("5.55")
+
+
+def test_line_total_within_tolerance_accepted():
+    item = ExtractedLineItem(
+        description="X", quantity="3", uom="EA", unit_price="1.85", line_total="5.56")
+    assert item.line_total == Decimal("5.56")
+
+
+def test_line_total_mismatch_rejected():
+    with pytest.raises(ValidationError, match="line_total"):
+        ExtractedLineItem(
+            description="X", quantity="3", uom="EA", unit_price="1.85", line_total="10.00")
+
+
+def test_line_total_absent_skips_check():
+    item = ExtractedLineItem(description="X", quantity="3", uom="EA", unit_price="1.85")
+    assert item.line_total is None
