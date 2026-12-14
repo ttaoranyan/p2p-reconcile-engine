@@ -67,6 +67,13 @@ public class GoodsReceiptService {
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "PO not found: " + request.getPoNumber()));
 
+        if (request.getReceiptNumber() != null && !request.getReceiptNumber().isBlank()) {
+            Optional<GoodsReceipt> raced = grRepository.findByReceiptNumber(request.getReceiptNumber());
+            if (raced.isPresent()) {
+                return buildResponse(raced.get());
+            }
+        }
+
         Long materialId = po.getMaterial() == null ? null : po.getMaterial().getId();
         Long vendorId = po.getVendor() == null ? null : po.getVendor().getId();
         if (materialId == null || vendorId == null) {

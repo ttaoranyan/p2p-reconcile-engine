@@ -29,7 +29,7 @@ app = FastAPI(
 
 
 def get_injected_parser(request: Request) -> InvoiceParser:
-    return get_parser(client=request.app.state.http_client)
+    return get_parser(client=getattr(request.app.state, "http_client", None))
 
 
 @app.get("/health")

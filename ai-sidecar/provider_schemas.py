@@ -21,13 +21,40 @@ def _resolve_refs(node, defs):
 
 def _strip_metadata(node):
     if isinstance(node, dict):
-        return {
-            key: _strip_metadata(value)
-            for key, value in node.items()
-            if key not in {"title", "description", "default", "examples"}
-        }
+        result = {}
+        for key, value in node.items():
+            if key in {"title", "default", "examples"}:
+                continue
+            # "description" is metadata only when its value is a string. When the
+            # value is a property schema dict it is a real field name and must stay.
+            if key == "description" and isinstance(value, str):
+                continue
+            result[key] = _strip_metadata(value)
+        return result
     if isinstance(node, list):
         return [_strip_metadata(item) for item in node]
+    return node
+
+
+def _normalize_decimal_types(node):
+    """Map Pydantic's Decimal anyOf number|string to plain string.
+
+    StrictDecimalModel rejects JSON floats, so the provider schema must never
+    advertise "number" for a Decimal field.
+    """
+    if isinstance(node, dict):
+        if "anyOf" in node and isinstance(node["anyOf"], list):
+            options = node["anyOf"]
+            types = {option.get("type") for option in options if isinstance(option, dict)}
+            if "number" in types and types <= {"number", "string", "null"}:
+                return {"type": "string"}
+        if node.get("type") == "number":
+            result = dict(node)
+            result["type"] = "string"
+            return result
+        return {key: _normalize_decimal_types(value) for key, value in node.items()}
+    if isinstance(node, list):
+        return [_normalize_decimal_types(item) for item in node]
     return node
 
 
@@ -37,6 +64,7 @@ def openai_json_schema() -> dict:
     defs = raw.get("$defs", {})
     schema = _resolve_refs(raw, defs)
     schema = _strip_metadata(schema)
+    schema = _normalize_decimal_types(schema)
 
     def apply(node):
         if not isinstance(node, dict):
@@ -64,6 +92,7 @@ def gemini_json_schema() -> dict:
     defs = raw.get("$defs", {})
     schema = _resolve_refs(raw, defs)
     schema = _strip_metadata(schema)
+    schema = _normalize_decimal_types(schema)
 
     type_map = {"string": "STRING", "integer": "INTEGER", "number": "NUMBER",
                 "boolean": "BOOLEAN", "object": "OBJECT", "array": "ARRAY", "null": "NULL"}

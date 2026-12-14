@@ -175,6 +175,41 @@ def test_gemini_flat_schema_has_no_refs_or_additional_properties():
     assert schema["type"] == "OBJECT"
 
 
+def _object_schemas(node):
+    if isinstance(node, dict):
+        if node.get("type") in ("object", "OBJECT") and "properties" in node:
+            yield node
+        for value in node.values():
+            yield from _object_schemas(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _object_schemas(item)
+
+
+def test_provider_schemas_required_keys_have_matching_properties():
+    for schema in (openai_json_schema(), gemini_json_schema()):
+        objects = list(_object_schemas(schema))
+        line_item = next(o for o in objects if "quantity" in o["properties"])
+        surcharge = next(o for o in objects if "amount" in o["properties"])
+        assert "description" in line_item["properties"]
+        assert "description" in surcharge["properties"]
+        for obj in objects:
+            assert set(obj["required"]) <= set(obj["properties"].keys()), (
+                f"required keys missing from properties: "
+                f"{set(obj['required']) - set(obj['properties'].keys())}")
+
+
+def test_provider_schemas_decimal_fields_are_strings():
+    openai = openai_json_schema()
+    gemini = gemini_json_schema()
+    for schema, string_type in ((openai, "string"), (gemini, "STRING")):
+        line_item = next(o for o in _object_schemas(schema) if "quantity" in o["properties"])
+        surcharge = next(o for o in _object_schemas(schema) if "amount" in o["properties"])
+        assert line_item["properties"]["quantity"]["type"] == string_type
+        assert line_item["properties"]["unit_price"]["type"] == string_type
+        assert surcharge["properties"]["amount"]["type"] == string_type
+
+
 def test_model_defaults_from_env(monkeypatch):
     monkeypatch.setenv("GEMINI_MODEL", "custom-gemini")
     monkeypatch.setenv("OPENAI_MODEL", "custom-openai")
