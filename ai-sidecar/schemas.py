@@ -78,3 +78,26 @@ class ParsedInvoice(StrictDecimalModel):
     surcharges: list[SurchargeItem] = Field(default_factory=list)
     raw_text: str
     extracted_at: datetime | None = None
+
+
+class SkuCatalogItem(StrictDecimalModel):
+    """One entry in the SKU catalog passed to the parser prompt."""
+
+    sku: str
+    description: str
+    case_conversion_factor: Decimal = Decimal("1")
+
+
+class ParseRequest(BaseModel):
+    raw_invoice_text: str
+    po_number: str | None = None
+    vendor_name: str | None = None
+    sku_catalog: list[SkuCatalogItem] | None = None
+
+
+class ParseResponse(BaseModel):
+    status: str
+    message: str
+    parsed_invoice: ParsedInvoice | None = None
+    fred_analysis: dict | None = None      # W2-3
+    ai_resolution_brief: str | None = None  # W2-4

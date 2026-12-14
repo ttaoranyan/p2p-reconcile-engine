@@ -1,0 +1,18 @@
+=======================================================================
+ NOVA NETWORKS INC.                                  STATEMENT OF ACCOUNT
+=======================================================================
+
+Invoice No........ INV-2026-1018
+Dated............. 2026-10-27
+From.............. Nova Networks Inc
+Purchase Order.... PR-2026-PRC-002
+Payment Terms..... NET 45
+
+ITEMS SUPPLIED:
+  10   EA    Dell Latitude 5540 Laptop                2013.0000    20130.00
+
+                                   Merchandise total    20130.00
+                                   Taxes (exempt)           0.00
+                                   Amount payable       20130.00
+
+NOTE: Pricing reflects revised Q4 contract rate.

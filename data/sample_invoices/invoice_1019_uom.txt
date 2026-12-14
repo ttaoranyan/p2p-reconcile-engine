@@ -1,0 +1,17 @@
+MNP LLP  -  INVOICE
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Bill To: Government of Canada
+Invoice Number: INV-2026-1019
+Issue Date: 2026-11-08
+Supplier: MNP LLP
+Reference PO: PR-2026-UOM-003
+
+  QTY  UOM   DESCRIPTION                              PRICE      EXTENDED
+  -------------------------------------------------------------------------
+  12   CASE  Copy Paper A4 500-sheet (reams)          45.0000     540.00
+  -------------------------------------------------------------------------
+
+  * Shipped in cartons; 1 CASE = 10 reams.
+  * Freight prepaid.
+
+TOTAL: 540.00 CAD

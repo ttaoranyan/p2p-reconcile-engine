@@ -1,0 +1,19 @@
+------------------------------------------------------------
+ TOTAL TRANSPORTATION SOLUTIONS INC.
+ 42 Froude Street, Ottawa ON K2H 9J7
+------------------------------------------------------------
+INVOICE: INV-2026-1020
+DATE: 2026-11-01
+Vendor: Total Transportation Solutions Inc
+PO NUMBER: PR-2026-SUR-004
+Currency: CAD
+
+  Qty   UOM   Description                            Unit Price   Amount
+  150   EA    No. 2 Diesel Fuel (litres)             1.8500       277.50
+
+  Fuel surcharge - October 2026                                  850.00
+
+  --------------------------------------------------------
+  Goods subtotal:                         277.50
+  Fuel surcharge:                         850.00
+  TOTAL PAYABLE:                         1127.50

@@ -34,9 +34,11 @@
   - Define `ParsedInvoice`, `ExtractedLineItem`, and `SurchargeItem` using `Decimal`.
   - Expose `GET /health` and `POST /parse-and-analyze` on port `8001`.
   - `StrictDecimalModel` rejects `float` for all fields; accepts `int`/`str` for exact Decimal conversion. 10 pytest tests pass.
-- [ ] **[W2-2] Integrate LLM structured parser for messy invoice text & surcharge extraction**
+- [x] **[W2-2] Integrate LLM structured parser for messy invoice text & surcharge extraction**
   - Create 4 messy invoice text fixtures in `/data/sample_invoices/`.
   - Implement structured JSON output extraction with SKU mapping and retry handling.
+  - `InvoiceParser` via `Depends`: stub by default; Gemini/OpenAI Structured Outputs (temperature 0, `<untrusted_invoice_document>` delimiters) when API key set. 3 attempts, backoff 1/2/4s with injected sleep.
+  - SKU catalog (15 seeded materials, overridable) with alias + difflib fuzzy fallback. 48 pytest tests pass.
 - [ ] **[W2-3] Connect live FRED API client to verify diesel/commodity price indices**
   - Fetch 90-day PPI trends (e.g., `WPS057303` No. 2 Diesel) and compute $\Delta\%$ between PO date and invoice date.
 - [ ] **[W2-4] Wire Spring Boot REST call to Python sidecar & generate Exception Briefs**
