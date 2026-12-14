@@ -25,3 +25,17 @@ In physical supply chains, **Procurement**, **Warehouse Receiving**, and **Accou
 ## System Architecture
 
 ![System Architecture](architecture.png)
+
+## Implementation Status
+
+**Implemented now (Week 1 complete, Week 2 in progress):**
+- PostgreSQL schema + 20 seeded POs/GRs/invoices covering 4 failure scenarios.
+- Java 21 / Spring Boot core: BigDecimal 3-way match with UoM normalization, tiered statuses, dynamic Safety Stock & ROP recalculation, transactional goods-receipt API with idempotency and pessimistic locking, H2 integration test.
+- Python FastAPI sidecar: Decimal-safe Pydantic schemas, invoice parsing via stub or Gemini/OpenAI Structured Outputs, SKU catalog with fuzzy fallback, retry with backoff, shared HTTP client.
+
+**Upcoming (Week 2 remaining):**
+- FRED PPI market verification and commodity-price spike detection (W2-3).
+- Java → sidecar integration (`POST /api/invoices/process`) and persisted `ai_resolution_brief` (W2-4).
+- Streamlit workbench UI (Week 3).
+
+See `TASKS.md` for the full checklist and acceptance criteria.

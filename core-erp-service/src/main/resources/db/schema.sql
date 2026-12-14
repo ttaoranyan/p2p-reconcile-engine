@@ -65,6 +65,7 @@ CREATE TABLE purchase_orders (
 CREATE TABLE goods_receipts (
     id                     BIGSERIAL PRIMARY KEY,
     po_id                  BIGINT        NOT NULL REFERENCES purchase_orders(id),
+    receipt_number         VARCHAR(50)   UNIQUE,
     received_qty           NUMERIC(12,4) NOT NULL,
     received_uom           VARCHAR(10)   NOT NULL,
     receipt_date           TIMESTAMP     NOT NULL,

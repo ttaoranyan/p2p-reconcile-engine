@@ -16,11 +16,12 @@ from typing import Protocol
 import httpx
 from pydantic import ValidationError
 
+from provider_schemas import gemini_json_schema, openai_json_schema
 from retry import retry_with_backoff
 from schemas import (
     ExtractedLineItem,
+    LlmInvoiceExtraction,
     ParsedInvoice,
-    ParseRequest,
     SkuCatalogItem,
     SurchargeItem,
 )
@@ -39,7 +40,7 @@ PROMPT_TEMPLATE = """You are an invoice data extraction engine.
 Extract ONLY the fields present in the document. Do NOT compute totals, do NOT apply
 business rules, and do NOT perform unit conversions — another system owns those rules.
 
-SKU catalog (map each line item description to the closest SKU):
+SKU catalog (map each line item description to the closest SKU; use only these SKUs):
 {catalog}
 
 Return JSON matching the required schema exactly. All amounts must be strings
@@ -61,6 +62,8 @@ class StubInvoiceParser:
     by 2+ spaces: QTY  UOM  DESCRIPTION  UNIT_PRICE  LINE_TOTAL.
     """
 
+    provider_name = "stub"
+
     INVOICE_RE = re.compile(r"INV[- ]?\d{4}[- ]?\d{2,4}", re.IGNORECASE)
     PO_RE = re.compile(r"PR-\d{4}-[A-Z]{3}-\d{3}", re.IGNORECASE)
     DATE_RE = re.compile(r"(?P<y>\d{4})-(?P<m>\d{2})-(?P<d>\d{2})")
@@ -68,7 +71,12 @@ class StubInvoiceParser:
     ITEM_RE = re.compile(
         r"^\s*(?P<qty>\d+(?:\.\d+)?)\s+(?P<uom>[A-Za-z]+)\s{2,}"
         r"(?P<desc>.+?)\s{2,}(?P<price>\d+(?:\.\d+)?)\s+(?P<total>\d+(?:\.\d+)?)\s*$")
-    SURCHARGE_RE = re.compile(r"(?P<desc>(?:Fuel|Commodity|Freight)\s+Surcharge|Fuel\s+surcharge).*?(?P<amount>\d+\.\d{2})", re.IGNORECASE)
+    # Skip percentage figures (5.00%), then capture comma-formatted currency (1,850.00).
+    SURCHARGE_RE = re.compile(
+        r"(?P<desc>(?:Fuel|Commodity|Freight)\s+Surcharge|Fuel\s+surcharge)"
+        r"(?:[^0-9]|\d+\.\d{2}\s*%)*?"
+        r"(?P<amount>\d{1,3}(?:,\d{3})*\.\d{2})(?!\s*%)",
+        re.IGNORECASE)
 
     def parse(self, raw_text: str, sku_catalog: list[SkuCatalogItem] | None = None) -> ParsedInvoice:
         catalog = resolve_catalog(sku_catalog)
@@ -101,7 +109,7 @@ class StubInvoiceParser:
         seen: set[tuple[str, Decimal]] = set()
         for match in self.SURCHARGE_RE.finditer(raw_text):
             description = match.group("desc").strip()
-            amount = Decimal(match.group("amount"))
+            amount = Decimal(match.group("amount").replace(",", ""))
             key = (description.lower(), amount)
             if key in seen:
                 continue
@@ -128,6 +136,14 @@ class StubInvoiceParser:
         )
 
 
+_shared_client: httpx.Client | None = None
+
+
+def set_shared_client(client: httpx.Client | None) -> None:
+    global _shared_client
+    _shared_client = client
+
+
 class _StructuredApiParser:
     """Shared structured-output + retry logic for Gemini/OpenAI providers."""
 
@@ -142,9 +158,16 @@ class _StructuredApiParser:
         attempts: int = 3,
     ):
         self.api_key = api_key
-        self.client = client or httpx.Client(timeout=30.0)
+        self.client = client
         self.sleep = sleep
         self.attempts = attempts
+
+    def _get_client(self) -> httpx.Client:
+        if self.client is not None:
+            return self.client
+        if _shared_client is not None:
+            return _shared_client
+        return httpx.Client(timeout=30.0)
 
     def _build_prompt(self, raw_text: str, catalog: list[SkuCatalogItem] | None) -> str:
         return PROMPT_TEMPLATE.format(catalog=catalog_as_prompt_lines(catalog), raw_text=raw_text)
@@ -154,12 +177,19 @@ class _StructuredApiParser:
             response = self._call_api(self._build_prompt(raw_text, catalog))
             response.raise_for_status()
             payload = self._extract_json(response.json())
-            parsed = ParsedInvoice.model_validate({
-                **payload,
-                "raw_text": raw_text,
-                "extracted_at": datetime.now().isoformat(),
-            })
-            return parsed
+            extraction = LlmInvoiceExtraction.model_validate(payload)
+            valid_skus = {item.sku for item in resolve_catalog(catalog)}
+            for item in extraction.line_items:
+                if item.sku is not None and item.sku not in valid_skus:
+                    raise ValidationError.from_exception_data(
+                        "LlmInvoiceExtraction",
+                        [{"type": "value_error", "loc": ("line_items", "sku"), "input": item.sku,
+                          "ctx": {"error": f"SKU {item.sku} not in active catalog"}}])
+            return ParsedInvoice(
+                **extraction.model_dump(),
+                raw_text=raw_text,
+                extracted_at=datetime.now(),
+            )
 
         return retry_with_backoff(operation, attempts=self.attempts, sleep=self.sleep)
 
@@ -174,12 +204,12 @@ class OpenAIInvoiceParser(_StructuredApiParser):
     provider_name = "openai"
     URL = "https://api.openai.com/v1/chat/completions"
 
-    def __init__(self, api_key: str, *, model: str = "gpt-4o-2024-08-06", **kwargs):
+    def __init__(self, api_key: str, *, model: str | None = None, **kwargs):
         super().__init__(api_key, **kwargs)
-        self.model = model
+        self.model = model or os.getenv("OPENAI_MODEL", "gpt-4o-mini")
 
     def _call_api(self, prompt: str) -> httpx.Response:
-        return self.client.post(
+        return self._get_client().post(
             self.URL,
             headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
             json={
@@ -191,7 +221,7 @@ class OpenAIInvoiceParser(_StructuredApiParser):
                     "json_schema": {
                         "name": "parsed_invoice",
                         "strict": True,
-                        "schema": ParsedInvoice.model_json_schema(),
+                        "schema": openai_json_schema(),
                     },
                 },
             },
@@ -204,12 +234,12 @@ class OpenAIInvoiceParser(_StructuredApiParser):
 class GeminiInvoiceParser(_StructuredApiParser):
     provider_name = "gemini"
 
-    def __init__(self, api_key: str, *, model: str = "gemini-2.0-flash", **kwargs):
+    def __init__(self, api_key: str, *, model: str | None = None, **kwargs):
         super().__init__(api_key, **kwargs)
-        self.model = model
+        self.model = model or os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
     def _call_api(self, prompt: str) -> httpx.Response:
-        return self.client.post(
+        return self._get_client().post(
             f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent",
             params={"key": self.api_key},
             headers={"Content-Type": "application/json"},
@@ -218,7 +248,7 @@ class GeminiInvoiceParser(_StructuredApiParser):
                 "generationConfig": {
                     "temperature": 0.0,
                     "responseMimeType": "application/json",
-                    "responseSchema": ParsedInvoice.model_json_schema(),
+                    "responseSchema": gemini_json_schema(),
                 },
             },
         )
@@ -227,10 +257,11 @@ class GeminiInvoiceParser(_StructuredApiParser):
         return json.loads(payload["candidates"][0]["content"]["parts"][0]["text"])
 
 
-def get_parser() -> InvoiceParser:
+def get_parser(client: httpx.Client | None = None) -> InvoiceParser:
     """FastAPI dependency: choose provider by env keys, defaulting to the stub."""
+    kwargs = {"client": client} if client is not None else {}
     if os.getenv("GEMINI_API_KEY"):
-        return GeminiInvoiceParser(os.environ["GEMINI_API_KEY"])
+        return GeminiInvoiceParser(os.environ["GEMINI_API_KEY"], **kwargs)
     if os.getenv("OPENAI_API_KEY"):
-        return OpenAIInvoiceParser(os.environ["OPENAI_API_KEY"])
+        return OpenAIInvoiceParser(os.environ["OPENAI_API_KEY"], **kwargs)
     return StubInvoiceParser()

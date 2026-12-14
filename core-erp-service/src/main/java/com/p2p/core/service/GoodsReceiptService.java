@@ -4,6 +4,7 @@ import com.p2p.core.entity.GoodsReceipt;
 import com.p2p.core.entity.Material;
 import com.p2p.core.entity.PurchaseOrder;
 import com.p2p.core.entity.Vendor;
+import com.p2p.core.model.GoodsReceiptRequest;
 import com.p2p.core.model.GoodsReceiptResponse;
 import com.p2p.core.model.SafetyStockResult;
 import com.p2p.core.repository.GoodsReceiptRepository;
@@ -12,17 +13,22 @@ import com.p2p.core.repository.PurchaseOrderRepository;
 import com.p2p.core.repository.VendorRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.http.HttpStatus;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 @Service
 public class GoodsReceiptService {
 
     private static final int SCALE = 4;
+    private static final BigDecimal HOURS_PER_DAY = BigDecimal.valueOf(86_400_000L);
 
     private final GoodsReceiptRepository grRepository;
     private final PurchaseOrderRepository poRepository;
@@ -49,16 +55,45 @@ public class GoodsReceiptService {
     }
 
     @Transactional
-    public GoodsReceiptResponse logReceipt(GoodsReceipt receipt) {
-        PurchaseOrder po = receipt.getPurchaseOrder();
-        if (po == null || po.getVendor() == null) {
-            throw new IllegalArgumentException("Goods receipt must reference a PO with a vendor");
+    public GoodsReceiptResponse logReceipt(GoodsReceiptRequest request) {
+        if (request.getReceiptNumber() != null && !request.getReceiptNumber().isBlank()) {
+            Optional<GoodsReceipt> existing = grRepository.findByReceiptNumber(request.getReceiptNumber());
+            if (existing.isPresent()) {
+                return buildResponse(existing.get());
+            }
         }
 
-        GoodsReceipt saved = grRepository.save(receipt);
-        Vendor vendor = po.getVendor();
+        PurchaseOrder po = poRepository.findLockedByPoNumber(request.getPoNumber())
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "PO not found: " + request.getPoNumber()));
 
-        incrementMaterialStock(po, receipt);
+        Long materialId = po.getMaterial() == null ? null : po.getMaterial().getId();
+        Long vendorId = po.getVendor() == null ? null : po.getVendor().getId();
+        if (materialId == null || vendorId == null) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "PO must reference a material and vendor");
+        }
+
+        // Reattach managed, locked instances so lazy associations stay usable.
+        Material material = materialRepository.findLockedById(materialId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Material not found"));
+        Vendor vendor = vendorRepository.findLockedById(vendorId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Vendor not found"));
+
+        BigDecimal actualLeadTime = resolveLeadTime(request, po);
+
+        GoodsReceipt receipt = GoodsReceipt.builder()
+                .purchaseOrder(po)
+                .receiptNumber(blankToNull(request.getReceiptNumber()))
+                .receivedQty(request.getReceivedQty())
+                .receivedUom(request.getReceivedUom())
+                .receiptDate(request.getReceiptDate())
+                .actualLeadTimeDays(actualLeadTime)
+                .build();
+
+        GoodsReceipt saved = grRepository.save(receipt);
+
+        incrementMaterialStock(material, receipt);
         updateVendorLeadTimeStats(vendor);
         Vendor savedVendor = vendorRepository.save(vendor);
 
@@ -74,8 +109,62 @@ public class GoodsReceiptService {
                 .build();
     }
 
-    private void incrementMaterialStock(PurchaseOrder po, GoodsReceipt receipt) {
-        Material material = po.getMaterial();
+    private GoodsReceiptResponse buildResponse(GoodsReceipt receipt) {
+        PurchaseOrder po = receipt.getPurchaseOrder();
+        Vendor vendor = po == null ? null : po.getVendor();
+        List<GoodsReceiptResponse.MaterialPolicyUpdate> updates = vendor == null
+                ? List.of()
+                : readMaterialPolicies(vendor);
+        return GoodsReceiptResponse.builder()
+                .goodsReceiptId(receipt.getId())
+                .vendorName(vendor == null ? null : vendor.getName())
+                .leadTimeMeanDays(vendor == null ? null : vendor.getLeadTimeMeanDays())
+                .leadTimeStdDevDays(vendor == null ? null : vendor.getLeadTimeStdDevDays())
+                .materialUpdates(updates)
+                .build();
+    }
+
+    private List<GoodsReceiptResponse.MaterialPolicyUpdate> readMaterialPolicies(Vendor vendor) {
+        List<GoodsReceiptResponse.MaterialPolicyUpdate> updates = new ArrayList<>();
+        for (Material material : poRepository.findDistinctMaterialsByVendor(vendor)) {
+            updates.add(toPolicyUpdate(material));
+        }
+        return updates;
+    }
+
+    private GoodsReceiptResponse.MaterialPolicyUpdate toPolicyUpdate(Material material) {
+        boolean reorderAlert = Boolean.TRUE.equals(material.getReorderAlert());
+        return GoodsReceiptResponse.MaterialPolicyUpdate.builder()
+                .sku(material.getSku())
+                .safetyStock(material.getSafetyStock())
+                .reorderPoint(material.getReorderPoint())
+                .currentStock(material.getCurrentStock())
+                .reorderAlert(reorderAlert)
+                .build();
+    }
+
+    private BigDecimal resolveLeadTime(GoodsReceiptRequest request, PurchaseOrder po) {
+        if (request.getActualLeadTimeDays() != null) {
+            return request.getActualLeadTimeDays();
+        }
+        if (po.getOrderDate() == null || request.getReceiptDate() == null) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "actualLeadTimeDays is required when PO orderDate or receiptDate is missing");
+        }
+        long millis = Duration.between(po.getOrderDate(), request.getReceiptDate()).toMillis();
+        if (millis < 0) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "receiptDate must not precede PO orderDate");
+        }
+        return BigDecimal.valueOf(millis)
+                .divide(HOURS_PER_DAY, SCALE, RoundingMode.HALF_UP);
+    }
+
+    private String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
+    }
+
+    private void incrementMaterialStock(Material material, GoodsReceipt receipt) {
         if (material == null || receipt.getReceivedQty() == null) {
             return;
         }
@@ -140,12 +229,13 @@ public class GoodsReceiptService {
 
             materialRepository.save(material);
 
+            GoodsReceiptResponse.MaterialPolicyUpdate update = toPolicyUpdate(material);
             updates.add(GoodsReceiptResponse.MaterialPolicyUpdate.builder()
-                    .sku(material.getSku())
+                    .sku(update.getSku())
                     .safetyStock(result.getSafetyStock())
                     .reorderPoint(result.getReorderPoint())
-                    .currentStock(material.getCurrentStock())
-                    .reorderAlert(reorderAlert)
+                    .currentStock(update.getCurrentStock())
+                    .reorderAlert(update.isReorderAlert())
                     .build());
         }
         return updates;

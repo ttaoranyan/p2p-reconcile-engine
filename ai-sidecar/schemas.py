@@ -80,6 +80,17 @@ class ParsedInvoice(StrictDecimalModel):
     extracted_at: datetime | None = None
 
 
+class LlmInvoiceExtraction(StrictDecimalModel):
+    """Fields the LLM provider returns. raw_text/extracted_at are set by the app."""
+
+    invoice_number: str
+    invoice_date: date
+    vendor_name: str
+    po_number: str
+    line_items: list[ExtractedLineItem] = Field(min_length=1)
+    surcharges: list[SurchargeItem] = Field(default_factory=list)
+
+
 class SkuCatalogItem(StrictDecimalModel):
     """One entry in the SKU catalog passed to the parser prompt."""
 

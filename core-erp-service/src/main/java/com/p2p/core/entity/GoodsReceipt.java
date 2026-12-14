@@ -42,6 +42,9 @@ public class GoodsReceipt {
     @Column(name = "received_uom", nullable = false, length = 10)
     private String receivedUom;
 
+    @Column(name = "receipt_number", unique = true, length = 50)
+    private String receiptNumber;
+
     @Column(name = "receipt_date", nullable = false)
     private LocalDateTime receiptDate;
 

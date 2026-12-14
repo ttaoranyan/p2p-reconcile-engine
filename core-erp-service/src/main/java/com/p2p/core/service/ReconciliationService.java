@@ -10,16 +10,18 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 @Service
 public class ReconciliationService {
 
     private static final int SCALE = 4;
-    private static final BigDecimal QTY_TOLERANCE = new BigDecimal("0.02");   // ±2%
-    private static final BigDecimal PRICE_TOLERANCE = new BigDecimal("0.01"); // ±1%
-    private static final BigDecimal QTY_SOFT_BAND = new BigDecimal("0.05");   // ±5%
-    private static final BigDecimal PRICE_SOFT_BAND = new BigDecimal("0.03"); // ±3%
+    private static final BigDecimal QTY_TOLERANCE = new BigDecimal("0.02");
+    private static final BigDecimal PRICE_TOLERANCE = new BigDecimal("0.01");
+    private static final BigDecimal QTY_SOFT_BAND = new BigDecimal("0.05");
+    private static final BigDecimal PRICE_SOFT_BAND = new BigDecimal("0.03");
 
     private final UnitConversionService conversionService;
 
@@ -27,11 +29,6 @@ public class ReconciliationService {
         this.conversionService = conversionService;
     }
 
-    /**
-     * 3-way match: PO vs summed Goods Receipts vs Invoice, all normalized to EA.
-     *
-     * @param goodsReceipts all receipts for the PO (may be partial deliveries)
-     */
     public ReconciliationResult reconcile(PurchaseOrder po, List<GoodsReceipt> goodsReceipts, Invoice invoice) {
         if (po == null || po.getMaterial() == null) {
             throw new IllegalArgumentException("PO and its material are required");
@@ -41,40 +38,54 @@ public class ReconciliationService {
         }
 
         List<GoodsReceipt> receipts = goodsReceipts == null ? List.of() : goodsReceipts;
+
+        if (invoice.getPurchaseOrder() == null || !samePo(invoice.getPurchaseOrder(), po)) {
+            throw new IllegalArgumentException("Invoice does not reference the given PO");
+        }
+        Set<Long> seenIds = new HashSet<>();
+        for (GoodsReceipt gr : receipts) {
+            if (gr == null) {
+                continue;
+            }
+            if (gr.getId() != null && !seenIds.add(gr.getId())) {
+                throw new IllegalArgumentException("Duplicate GoodsReceipt ID: " + gr.getId());
+            }
+            if (gr.getPurchaseOrder() == null || !samePo(gr.getPurchaseOrder(), po)) {
+                throw new IllegalArgumentException("GoodsReceipt does not reference the given PO");
+            }
+        }
+
         Material material = po.getMaterial();
         BigDecimal factor = material.getCaseConversionFactor();
 
-        BigDecimal poQtyBase = conversionService.toBaseUnits(po.getOrderedQty(), po.getOrderedUom(), factor);
-        BigDecimal totalGrQtyBase = receipts.stream()
+        BigDecimal poQtyExact = conversionService.toBaseUnitsExact(po.getOrderedQty(), po.getOrderedUom(), factor);
+        BigDecimal totalGrQtyExact = receipts.stream()
                 .filter(gr -> gr != null && gr.getReceivedQty() != null)
-                .map(gr -> conversionService.toBaseUnits(gr.getReceivedQty(), gr.getReceivedUom(), factor))
-                .reduce(BigDecimal.ZERO.setScale(SCALE), BigDecimal::add);
-        BigDecimal invoiceQtyBase = conversionService.toBaseUnits(invoice.getInvoicedQty(), invoice.getInvoicedUom(), factor);
+                .map(gr -> conversionService.toBaseUnitsExact(gr.getReceivedQty(), gr.getReceivedUom(), factor))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal invoiceQtyExact = conversionService.toBaseUnitsExact(
+                invoice.getInvoicedQty(), invoice.getInvoicedUom(), factor);
 
-        BigDecimal poUnitPriceBase = conversionService.unitPriceToBaseUnits(
+        BigDecimal poPriceExact = conversionService.unitPriceToBaseUnitsExact(
                 po.getAgreedUnitPrice(), po.getOrderedUom(), factor);
-        BigDecimal invoiceUnitPriceBase = conversionService.unitPriceToBaseUnits(
+        BigDecimal invoicePriceExact = conversionService.unitPriceToBaseUnitsExact(
                 invoice.getInvoicedUnitPrice(), invoice.getInvoicedUom(), factor);
 
-        BigDecimal qtyVariance = absoluteVariance(invoiceQtyBase, poQtyBase);
-        BigDecimal priceVariance = absoluteVariance(invoiceUnitPriceBase, poUnitPriceBase);
-        BigDecimal billedVsReceivedVariance = absoluteVariance(invoiceQtyBase, totalGrQtyBase);
+        boolean qtyInsideTolerance = withinTolerance(invoiceQtyExact, poQtyExact, QTY_TOLERANCE);
+        boolean priceInsideTolerance = withinTolerance(invoicePriceExact, poPriceExact, PRICE_TOLERANCE);
+        boolean qtyInsideSoftBand = withinTolerance(invoiceQtyExact, poQtyExact, QTY_SOFT_BAND);
+        boolean priceInsideSoftBand = withinTolerance(invoicePriceExact, poPriceExact, PRICE_SOFT_BAND);
 
+        boolean missingGr = receipts.isEmpty() || totalGrQtyExact.compareTo(BigDecimal.ZERO) == 0;
         BigDecimal surcharge = invoice.getSurchargeAmount();
-
-        boolean missingGr = receipts.isEmpty() || totalGrQtyBase.compareTo(BigDecimal.ZERO) == 0;
         boolean hasSurcharge = surcharge != null && surcharge.compareTo(BigDecimal.ZERO) != 0;
-        boolean billedExceedsReceived = !missingGr
-                && invoiceQtyBase.compareTo(totalGrQtyBase) > 0
-                && billedVsReceivedVariance.compareTo(QTY_TOLERANCE) > 0;
-        boolean partialReceiptMatch = !missingGr
-                && totalGrQtyBase.compareTo(poQtyBase) < 0
-                && billedVsReceivedVariance.compareTo(QTY_TOLERANCE) <= 0;
 
-        boolean qtyInsideTolerance = qtyVariance.compareTo(QTY_TOLERANCE) <= 0;
-        boolean priceInsideTolerance = priceVariance.compareTo(PRICE_TOLERANCE) <= 0;
-        boolean qtyInsideSoftBand = qtyVariance.compareTo(QTY_SOFT_BAND) <= 0;
-        boolean priceInsideSoftBand = priceVariance.compareTo(PRICE_SOFT_BAND) <= 0;
+        boolean billedExceedsReceived = !missingGr
+                && invoiceQtyExact.compareTo(totalGrQtyExact) > 0
+                && !withinTolerance(invoiceQtyExact, totalGrQtyExact, QTY_TOLERANCE);
+        boolean partialReceiptMatch = !missingGr
+                && totalGrQtyExact.compareTo(poQtyExact) < 0
+                && withinTolerance(invoiceQtyExact, totalGrQtyExact, QTY_TOLERANCE);
 
         MatchStatus status;
         if (missingGr || hasSurcharge || billedExceedsReceived
@@ -90,13 +101,13 @@ public class ReconciliationService {
                 .purchaseOrder(po)
                 .goodsReceipts(receipts)
                 .invoice(invoice)
-                .poQtyBase(poQtyBase)
-                .totalGrQtyBase(totalGrQtyBase)
-                .invoiceQtyBase(invoiceQtyBase)
-                .poUnitPriceBase(poUnitPriceBase)
-                .invoiceUnitPriceBase(invoiceUnitPriceBase)
-                .qtyVariancePercent(qtyVariance)
-                .priceVariancePercent(priceVariance)
+                .poQtyBase(round(poQtyExact))
+                .totalGrQtyBase(round(totalGrQtyExact))
+                .invoiceQtyBase(round(invoiceQtyExact))
+                .poUnitPriceBase(round(poPriceExact))
+                .invoiceUnitPriceBase(round(invoicePriceExact))
+                .qtyVariancePercent(variancePercent(invoiceQtyExact, poQtyExact))
+                .priceVariancePercent(variancePercent(invoicePriceExact, poPriceExact))
                 .surchargeAmount(hasSurcharge ? surcharge : BigDecimal.ZERO.setScale(SCALE))
                 .status(status)
                 .build();
@@ -114,14 +125,31 @@ public class ReconciliationService {
         return result;
     }
 
-    private BigDecimal absoluteVariance(BigDecimal actual, BigDecimal expected) {
+    /** Exact cross-multiplied tolerance check — no premature rounding. */
+    private boolean withinTolerance(BigDecimal actual, BigDecimal expected, BigDecimal tolerance) {
+        if (expected.compareTo(BigDecimal.ZERO) == 0) {
+            return actual.compareTo(BigDecimal.ZERO) == 0;
+        }
+        return actual.subtract(expected).abs().compareTo(expected.multiply(tolerance)) <= 0;
+    }
+
+    private BigDecimal variancePercent(BigDecimal actual, BigDecimal expected) {
         if (expected.compareTo(BigDecimal.ZERO) == 0) {
             return actual.compareTo(BigDecimal.ZERO) == 0
-                    ? BigDecimal.ZERO
+                    ? BigDecimal.ZERO.setScale(SCALE)
                     : BigDecimal.ONE.setScale(SCALE);
         }
-        return actual.subtract(expected)
-                .abs()
-                .divide(expected, SCALE, RoundingMode.HALF_UP);
+        return actual.subtract(expected).abs().divide(expected, SCALE, RoundingMode.HALF_UP);
+    }
+
+    private BigDecimal round(BigDecimal value) {
+        return value.setScale(SCALE, RoundingMode.HALF_UP);
+    }
+
+    private boolean samePo(PurchaseOrder a, PurchaseOrder b) {
+        if (a == b) return true;
+        if (a == null || b == null) return false;
+        if (a.getId() != null && b.getId() != null) return a.getId().equals(b.getId());
+        return false;
     }
 }

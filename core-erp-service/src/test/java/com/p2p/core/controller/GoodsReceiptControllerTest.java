@@ -1,12 +1,7 @@
 package com.p2p.core.controller;
 
-import com.p2p.core.entity.Material;
-import com.p2p.core.entity.PurchaseOrder;
-import com.p2p.core.entity.Vendor;
 import com.p2p.core.model.GoodsReceiptResponse;
-import com.p2p.core.repository.PurchaseOrderRepository;
 import com.p2p.core.service.GoodsReceiptService;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -14,11 +9,11 @@ import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.http.HttpStatus;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Optional;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
@@ -32,21 +27,12 @@ class GoodsReceiptControllerTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @Autowired
-    private ObjectMapper objectMapper;
-
     @MockBean
     private GoodsReceiptService goodsReceiptService;
-
-    @MockBean
-    private PurchaseOrderRepository poRepository;
 
     @Test
     @DisplayName("POST valid receipt → 200 with updated policy")
     void validReceiptReturnsOk() throws Exception {
-        Vendor vendor = Vendor.builder().id(1L).name("Test Vendor").build();
-        PurchaseOrder po = PurchaseOrder.builder().id(1L).poNumber("PO-1").vendor(vendor).build();
-        when(poRepository.findByPoNumber("PO-1")).thenReturn(Optional.of(po));
         when(goodsReceiptService.logReceipt(any())).thenReturn(GoodsReceiptResponse.builder()
                 .goodsReceiptId(99L)
                 .vendorName("Test Vendor")
@@ -67,7 +53,8 @@ class GoodsReceiptControllerTest {
                   "receivedQty": 10,
                   "receivedUom": "EA",
                   "receiptDate": "2026-11-01T10:00:00",
-                  "actualLeadTimeDays": 14
+                  "actualLeadTimeDays": 14,
+                  "receiptNumber": "GR-001"
                 }
                 """;
 
@@ -83,9 +70,10 @@ class GoodsReceiptControllerTest {
     }
 
     @Test
-    @DisplayName("POST unknown PO → 404")
+    @DisplayName("POST unknown PO → 404 from service")
     void unknownPoReturns404() throws Exception {
-        when(poRepository.findByPoNumber("UNKNOWN")).thenReturn(Optional.empty());
+        when(goodsReceiptService.logReceipt(any()))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "PO not found"));
 
         String body = """
                 {
@@ -109,6 +97,44 @@ class GoodsReceiptControllerTest {
         String body = """
                 {
                   "poNumber": "PO-1",
+                  "receivedUom": "EA",
+                  "receiptDate": "2026-11-01T10:00:00",
+                  "actualLeadTimeDays": 14
+                }
+                """;
+
+        mockMvc.perform(post("/api/goods-receipts")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("POST invalid UoM → 400")
+    void invalidUomReturns400() throws Exception {
+        String body = """
+                {
+                  "poNumber": "PO-1",
+                  "receivedQty": 10,
+                  "receivedUom": "PALLET",
+                  "receiptDate": "2026-11-01T10:00:00",
+                  "actualLeadTimeDays": 14
+                }
+                """;
+
+        mockMvc.perform(post("/api/goods-receipts")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("POST too many fractional digits → 400")
+    void tooManyFractionDigitsReturns400() throws Exception {
+        String body = """
+                {
+                  "poNumber": "PO-1",
+                  "receivedQty": 10.12345,
                   "receivedUom": "EA",
                   "receiptDate": "2026-11-01T10:00:00",
                   "actualLeadTimeDays": 14

@@ -15,6 +15,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ReconciliationServiceTest {
@@ -63,6 +64,55 @@ class ReconciliationServiceTest {
                 .invoicedUnitPrice(new BigDecimal(price))
                 .surchargeAmount(new BigDecimal(surcharge))
                 .build();
+    }
+
+    @Test
+    @DisplayName("Invoice from a different PO is rejected")
+    void invoicePoMismatchRejected() {
+        Material m = material("1");
+        PurchaseOrder po = po(m, "100", "EA", "10.00");
+        PurchaseOrder otherPo = po(m, "100", "EA", "10.00");
+        GoodsReceipt gr = gr(po, "100", "EA");
+        Invoice inv = invoice(otherPo, "100", "EA", "10.00", "0");
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.reconcile(po, List.of(gr), inv));
+    }
+
+    @Test
+    @DisplayName("GoodsReceipt from a different PO is rejected")
+    void grPoMismatchRejected() {
+        Material m = material("1");
+        PurchaseOrder po = po(m, "100", "EA", "10.00");
+        PurchaseOrder otherPo = po(m, "100", "EA", "10.00");
+        GoodsReceipt gr = gr(otherPo, "100", "EA");
+        Invoice inv = invoice(po, "100", "EA", "10.00", "0");
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.reconcile(po, List.of(gr), inv));
+    }
+
+    @Test
+    @DisplayName("Duplicate GoodsReceipt IDs are rejected")
+    void duplicateGrIdRejected() {
+        Material m = material("1");
+        PurchaseOrder po = po(m, "100", "EA", "10.00");
+        GoodsReceipt gr1 = gr(po, "50", "EA");
+        GoodsReceipt gr2 = gr(po, "50", "EA");
+        // Set the same non-null ID to simulate two rows with the same PK
+        java.lang.reflect.Field idField;
+        try {
+            idField = GoodsReceipt.class.getDeclaredField("id");
+            idField.setAccessible(true);
+            idField.set(gr1, 1L);
+            idField.set(gr2, 1L);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+        Invoice inv = invoice(po, "100", "EA", "10.00", "0");
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.reconcile(po, List.of(gr1, gr2), inv));
     }
 
     @Test

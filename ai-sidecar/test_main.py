@@ -2,11 +2,11 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from main import app
-from parsers import StubInvoiceParser, get_parser
+from main import app, get_injected_parser
+from parsers import StubInvoiceParser
 
 client = TestClient(app)
-app.dependency_overrides[get_parser] = lambda: StubInvoiceParser()
+app.dependency_overrides[get_injected_parser] = lambda: StubInvoiceParser()
 
 FIXTURE = (Path(__file__).resolve().parent.parent / "data" / "sample_invoices" / "invoice_1017_qty.txt").read_text(encoding="utf-8")
 

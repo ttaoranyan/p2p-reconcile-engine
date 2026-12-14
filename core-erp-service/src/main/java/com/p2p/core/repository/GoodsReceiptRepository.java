@@ -9,6 +9,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
+import java.util.Optional;
 
 @Repository
 public interface GoodsReceiptRepository extends JpaRepository<GoodsReceipt, Long> {
@@ -17,4 +18,6 @@ public interface GoodsReceiptRepository extends JpaRepository<GoodsReceipt, Long
 
     @Query("SELECT gr FROM GoodsReceipt gr JOIN gr.purchaseOrder po WHERE po.vendor = :vendor")
     List<GoodsReceipt> findByVendor(@Param("vendor") Vendor vendor);
+
+    Optional<GoodsReceipt> findByReceiptNumber(String receiptNumber);
 }

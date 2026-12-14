@@ -1,3 +1,4 @@
+import httpx
 import pytest
 
 from retry import retry_with_backoff
@@ -44,5 +45,48 @@ def test_retry_non_transient_error_is_immediate():
         raise RuntimeError("bug")
 
     with pytest.raises(RuntimeError):
+        retry_with_backoff(operation, sleep=lambda s: sleeps.append(s))
+    assert sleeps == []
+
+
+def test_retry_httpx_timeout_is_transient():
+    sleeps = []
+    calls = {"n": 0}
+
+    def operation():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise httpx.TimeoutException("slow")
+        return "ok"
+
+    assert retry_with_backoff(operation, sleep=lambda s: sleeps.append(s)) == "ok"
+    assert sleeps == [1.0]
+
+
+def test_retry_transient_http_status():
+    sleeps = []
+    calls = {"n": 0}
+
+    def operation():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            request = httpx.Request("POST", "https://example.com")
+            response = httpx.Response(503, request=request)
+            raise httpx.HTTPStatusError("unavailable", request=request, response=response)
+        return "ok"
+
+    assert retry_with_backoff(operation, sleep=lambda s: sleeps.append(s)) == "ok"
+    assert sleeps == [1.0]
+
+
+def test_retry_non_transient_http_status_immediate():
+    sleeps = []
+
+    def operation():
+        request = httpx.Request("POST", "https://example.com")
+        response = httpx.Response(400, request=request)
+        raise httpx.HTTPStatusError("bad request", request=request, response=response)
+
+    with pytest.raises(httpx.HTTPStatusError):
         retry_with_backoff(operation, sleep=lambda s: sleeps.append(s))
     assert sleeps == []

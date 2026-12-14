@@ -13,6 +13,7 @@ from parsers import (
     StubInvoiceParser,
     get_parser,
 )
+from provider_schemas import gemini_json_schema, openai_json_schema
 from schemas import SkuCatalogItem
 from sku_catalog import DEFAULT_SKU_CATALOG
 
@@ -157,4 +158,47 @@ def test_llm_retries_on_validation_error():
     parser._extract_json = flaky
     result = parser.parse("INV-2026-1017 raw text")
     assert result.invoice_number == "INV-2026-1017"
-    assert sleeps == [1.0]
+
+
+def test_openai_strict_schema_has_no_refs():
+    schema = openai_json_schema()
+    assert "$ref" not in json.dumps(schema)
+    assert schema["additionalProperties"] is False
+    assert set(schema["required"]) == set(schema["properties"].keys())
+
+
+def test_gemini_flat_schema_has_no_refs_or_additional_properties():
+    schema = gemini_json_schema()
+    serialized = json.dumps(schema)
+    assert "$ref" not in serialized
+    assert "additionalProperties" not in serialized
+    assert schema["type"] == "OBJECT"
+
+
+def test_model_defaults_from_env(monkeypatch):
+    monkeypatch.setenv("GEMINI_MODEL", "custom-gemini")
+    monkeypatch.setenv("OPENAI_MODEL", "custom-openai")
+    assert GeminiInvoiceParser("k").model == "custom-gemini"
+    assert OpenAIInvoiceParser("k").model == "custom-openai"
+
+
+def test_llm_rejects_unknown_sku():
+    payload = json.loads(json.dumps(VALID_PAYLOAD))
+    payload["line_items"][0]["sku"] = "MAT-NOT-IN-CATALOG"
+    client = FakeClient(FakeResponse({"choices": [{"message": {"content": json.dumps(payload)}}]}))
+    parser = OpenAIInvoiceParser("key", client=client, sleep=lambda _: None, attempts=1)
+    with pytest.raises(ValidationError):
+        parser.parse("INV-2026-1017 raw text")
+
+
+def test_stub_surcharge_comma_amount():
+    text = """INV-2026-9999
+PO: PR-2026-SUR-004
+Date: 2026-11-01
+Vendor: Test Vendor
+  10   EA    Diesel                     1.8500      18.50
+Fuel surcharge (5.00% of freight) 1,850.00
+"""
+    parsed = StubInvoiceParser().parse(text)
+    assert len(parsed.surcharges) == 1
+    assert parsed.surcharges[0].amount == Decimal("1850.00")

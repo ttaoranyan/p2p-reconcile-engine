@@ -1,7 +1,7 @@
 # TASKS.md — 4-Week MVP Execution Backlog
 
 > **Definition of Done:** A task is marked `[x]` only when code is implemented, unit tests pass (`./mvnw test` or `pytest`), and changes are committed.
-> **Active Milestone:** Week 1 — Java Core & PostgreSQL
+> **Active Milestone:** Week 2 — Python AI & Market Sidecar
 
 ## Week 1: Java Core & PostgreSQL (`/core-erp-service`)
 - [x] **[W1-1] Setup Docker Compose with PostgreSQL and Spring Boot 3 skeleton**
