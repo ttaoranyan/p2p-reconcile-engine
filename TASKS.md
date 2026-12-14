@@ -23,9 +23,10 @@
   - `BigDecimalMathService` (BigDecimal-only Newton sqrt), `SafetyStockService`, `GoodsReceiptService` (closed-loop recalc of all materials for a vendor), DTOs and controller. 15 new tests (44 total).
 
 ## Week 2: Python AI & Market Sidecar (`/ai-sidecar`)
-- [ ] **[W2-1] Scaffold Python FastAPI sidecar with Pydantic invoice extraction schema**
+- [x] **[W2-1] Scaffold Python FastAPI sidecar with Pydantic invoice extraction schema**
   - Define `ParsedInvoice`, `ExtractedLineItem`, and `SurchargeItem` using `Decimal`.
   - Expose `GET /health` and `POST /parse-and-analyze` on port `8001`.
+  - `StrictDecimalModel` rejects `float` for all fields; accepts `int`/`str` for exact Decimal conversion. 10 pytest tests pass.
 - [ ] **[W2-2] Integrate LLM structured parser for messy invoice text & surcharge extraction**
   - Create 4 messy invoice text fixtures in `/data/sample_invoices/`.
   - Implement structured JSON output extraction with SKU mapping and retry handling.
