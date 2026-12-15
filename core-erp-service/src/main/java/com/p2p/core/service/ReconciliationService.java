@@ -116,9 +116,9 @@ public class ReconciliationService {
         if (hasSurcharge) result.addReason("UNEXPECTED_SURCHARGE");
         if (billedExceedsReceived) result.addReason("BILLED_QTY_EXCEEDS_RECEIVED");
         if (partialReceiptMatch) result.addReason("PARTIAL_RECEIPT_MATCHES_INVOICE");
-        if (!qtyInsideTolerance) result.addReason("QTY_VARIANCE_EXCEEDS_2PCT");
+        if (!qtyInsideTolerance && !partialReceiptMatch) result.addReason("QTY_VARIANCE_EXCEEDS_2PCT");
         if (!priceInsideTolerance) result.addReason("PRICE_VARIANCE_EXCEEDS_1PCT");
-        if (!qtyInsideSoftBand) result.addReason("QTY_VARIANCE_EXCEEDS_5PCT");
+        if (!qtyInsideSoftBand && !partialReceiptMatch) result.addReason("QTY_VARIANCE_EXCEEDS_5PCT");
         if (!priceInsideSoftBand) result.addReason("PRICE_VARIANCE_EXCEEDS_3PCT");
         if (result.getReasons().isEmpty()) result.addReason("ALL_CHECKS_PASSED");
 

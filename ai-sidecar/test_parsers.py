@@ -210,6 +210,21 @@ def test_provider_schemas_decimal_fields_are_strings():
         assert surcharge["properties"]["amount"]["type"] == string_type
 
 
+def test_provider_schemas_preserve_nullability():
+    openai = openai_json_schema()
+    gemini = gemini_json_schema()
+
+    oa_line = next(o for o in _object_schemas(openai) if "quantity" in o["properties"])
+    assert {o["type"] for o in oa_line["properties"]["line_total"]["anyOf"]} == {"string", "null"}
+    assert {o["type"] for o in oa_line["properties"]["sku"]["anyOf"]} == {"string", "null"}
+
+    gm_line = next(o for o in _object_schemas(gemini) if "quantity" in o["properties"])
+    assert gm_line["properties"]["line_total"]["type"] == "STRING"
+    assert gm_line["properties"]["line_total"].get("nullable") is True
+    assert gm_line["properties"]["sku"]["type"] == "STRING"
+    assert gm_line["properties"]["sku"].get("nullable") is True
+
+
 def test_model_defaults_from_env(monkeypatch):
     monkeypatch.setenv("GEMINI_MODEL", "custom-gemini")
     monkeypatch.setenv("OPENAI_MODEL", "custom-openai")

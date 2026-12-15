@@ -213,7 +213,16 @@ public class GoodsReceiptService {
     }
 
     private List<GoodsReceiptResponse.MaterialPolicyUpdate> recalculateMaterialsForVendor(Vendor vendor) {
-        List<Material> materials = poRepository.findDistinctMaterialsByVendor(vendor);
+        if (vendor.getLeadTimeMeanDays() == null || vendor.getLeadTimeStdDevDays() == null) {
+            return List.of();
+        }
+        // Lock all vendor materials in ascending id order to avoid deadlocks between
+        // concurrent receipts for different POs from the same vendor.
+        List<Long> materialIds = poRepository.findMaterialIdsByVendorIdOrderById(vendor.getId());
+        List<Material> materials = new ArrayList<>();
+        for (Long id : materialIds) {
+            materialRepository.findLockedById(id).ifPresent(materials::add);
+        }
         List<GoodsReceiptResponse.MaterialPolicyUpdate> updates = new ArrayList<>();
 
         for (Material material : materials) {

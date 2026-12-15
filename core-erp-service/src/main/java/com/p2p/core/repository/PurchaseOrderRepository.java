@@ -23,4 +23,7 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
 
     @Query("SELECT DISTINCT po.material FROM PurchaseOrder po WHERE po.vendor = :vendor")
     List<Material> findDistinctMaterialsByVendor(@Param("vendor") Vendor vendor);
+
+    @Query("SELECT DISTINCT po.material.id FROM PurchaseOrder po WHERE po.vendor.id = :vendorId ORDER BY po.material.id ASC")
+    List<Long> findMaterialIdsByVendorIdOrderById(@Param("vendorId") Long vendorId);
 }

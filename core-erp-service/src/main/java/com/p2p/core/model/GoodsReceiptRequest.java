@@ -43,6 +43,6 @@ public class GoodsReceiptRequest {
     @Digits(integer = 8, fraction = 4, message = "actualLeadTimeDays must have at most 8 integer and 4 fractional digits")
     private BigDecimal actualLeadTimeDays;
 
-    @Pattern(regexp = "[A-Za-z0-9\\-]{1,50}", message = "receiptNumber must be alphanumeric or hyphen, max 50 chars")
+    @Pattern(regexp = "^$|^[A-Za-z0-9\\-]{1,50}$", message = "receiptNumber must be empty or alphanumeric/hyphen, max 50 chars")
     private String receiptNumber;
 }

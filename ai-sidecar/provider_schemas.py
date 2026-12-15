@@ -47,6 +47,8 @@ def _normalize_decimal_types(node):
             options = node["anyOf"]
             types = {option.get("type") for option in options if isinstance(option, dict)}
             if "number" in types and types <= {"number", "string", "null"}:
+                if "null" in types:
+                    return {"anyOf": [{"type": "string"}, {"type": "null"}]}
                 return {"type": "string"}
         if node.get("type") == "number":
             result = dict(node)
@@ -113,6 +115,8 @@ def gemini_json_schema() -> dict:
                 converted = [convert(option) for option in value]
                 non_null = [option for option in converted if option.get("type") != "NULL"]
                 result.update(non_null[0] if non_null else converted[0])
+                if any(option.get("type") == "NULL" for option in converted):
+                    result["nullable"] = True
             elif key in {"required", "enum", "format", "minimum", "maximum"}:
                 result[key] = value
         return result

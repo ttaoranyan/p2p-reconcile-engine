@@ -107,6 +107,7 @@ class GoodsReceiptServiceTest {
     private void stubHistory(GoodsReceipt... receipts) {
         when(grRepository.findByVendor(vendor)).thenReturn(List.of(receipts));
         when(poRepository.findDistinctMaterialsByVendor(vendor)).thenReturn(List.of(material));
+        when(poRepository.findMaterialIdsByVendorIdOrderById(1L)).thenReturn(List.of(1L));
     }
 
     @Test
@@ -166,6 +167,7 @@ class GoodsReceiptServiceTest {
         GoodsReceipt late = GoodsReceipt.builder().actualLeadTimeDays(new BigDecimal("30")).build();
         when(grRepository.findByVendor(vendor)).thenReturn(List.of(grWithLeadTime(10), grWithLeadTime(14), late));
         when(poRepository.findDistinctMaterialsByVendor(vendor)).thenReturn(List.of(material));
+        when(poRepository.findMaterialIdsByVendorIdOrderById(1L)).thenReturn(List.of(1L));
         GoodsReceiptResponse response = service.logReceipt(request("10", "EA", "30"));
         assertTrue(response.getLeadTimeStdDevDays().compareTo(new BigDecimal("2.0000")) > 0);
         assertTrue(response.getMaterialUpdates().get(0).getSafetyStock()

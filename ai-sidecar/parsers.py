@@ -9,7 +9,7 @@ import os
 import re
 import time
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Protocol
 
@@ -65,7 +65,10 @@ class StubInvoiceParser:
     provider_name = "stub"
 
     INVOICE_RE = re.compile(r"INV[- ]?\d{4}[- ]?\d{2,4}", re.IGNORECASE)
-    PO_RE = re.compile(r"PR-\d{4}-[A-Z]{3}-\d{3}", re.IGNORECASE)
+    # Matches all seeded PO formats: PR-2026-QTY-001, PR-102502, C-2026-2027-Q3-00002, etc.
+    PO_RE = re.compile(
+        r"\b(?:PR-\d{4}-[A-Z]{3}-\d{3}|PR-\d{4,8}|C-\d{4}-\d{4}-Q[1-4]-\d{5})\b",
+        re.IGNORECASE)
     DATE_RE = re.compile(r"(?P<y>\d{4})-(?P<m>\d{2})-(?P<d>\d{2})")
     VENDOR_RE = re.compile(r"(?:Vendor|From|Supplier)\s*[:\-\.]{1,}\s*(?P<name>.+)", re.IGNORECASE)
     ITEM_RE = re.compile(
@@ -132,7 +135,7 @@ class StubInvoiceParser:
             line_items=items,
             surcharges=surcharges,
             raw_text=raw_text,
-            extracted_at=datetime.now(),
+            extracted_at=datetime.now(timezone.utc),
         )
 
 
@@ -161,13 +164,16 @@ class _StructuredApiParser:
         self.client = client
         self.sleep = sleep
         self.attempts = attempts
+        self._active_client: httpx.Client | None = None
 
     def _get_client(self) -> httpx.Client:
+        if self._active_client is not None:
+            return self._active_client
         if self.client is not None:
             return self.client
         if _shared_client is not None:
             return _shared_client
-        return httpx.Client(timeout=30.0)
+        raise RuntimeError("No httpx.Client available for LLM request")
 
     def _build_prompt(self, raw_text: str, catalog: list[SkuCatalogItem] | None) -> str:
         return PROMPT_TEMPLATE.format(catalog=catalog_as_prompt_lines(catalog), raw_text=raw_text)
@@ -188,10 +194,18 @@ class _StructuredApiParser:
             return ParsedInvoice(
                 **extraction.model_dump(),
                 raw_text=raw_text,
-                extracted_at=datetime.now(),
+                extracted_at=datetime.now(timezone.utc),
             )
 
-        return retry_with_backoff(operation, attempts=self.attempts, sleep=self.sleep)
+        if self.client is not None or _shared_client is not None:
+            return retry_with_backoff(operation, attempts=self.attempts, sleep=self.sleep)
+
+        with httpx.Client(timeout=30.0) as owned_client:
+            self._active_client = owned_client
+            try:
+                return retry_with_backoff(operation, attempts=self.attempts, sleep=self.sleep)
+            finally:
+                self._active_client = None
 
     def _call_api(self, prompt: str) -> httpx.Response:
         raise NotImplementedError
